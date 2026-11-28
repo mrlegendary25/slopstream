@@ -19,8 +19,8 @@ export const RETENTION = [
   { prefix: 'websecret', keeps: 'The relay\'s own key for signing browser cookies.', deletedWhen: 'Never (it is the relay\'s, not yours).' },
   { prefix: 'schema', keeps: 'The version of the relay\'s stored data.', deletedWhen: 'Never.' },
   { prefix: 'audit', keeps: 'A log of events: logins, links, who messaged whom and when, limits hit. Message text only where the operator turns that on (the hosted relay does not).', deletedWhen: '30 days (configurable), then deleted. Account deletion adds an entry; older entries age out.' },
-  { prefix: 'keys:', keeps: 'Added in a later release: your public encryption keys (never private ones).', deletedWhen: 'With the account.' },
-  { prefix: 'devlink:', keeps: 'Added in a later release: a request to add a new device, while it is pending.', deletedWhen: 'Completed or after 10 minutes.' },
+  { prefix: 'keys:', keeps: 'Your signed device list: your public identity key and each device\'s public key and label, plus the list\'s signature. Never a private key.', deletedWhen: 'With the account. (Replaced whenever you publish a newer list.)' },
+  { prefix: 'devlink:', keeps: 'A request to add a new device while it is pending: the new device\'s public key and label.', deletedWhen: 'Completed or after 10 minutes; or you delete your account.' },
 ];
 
 export const DEVICE_IDLE_DAYS_DEFAULT = 180;

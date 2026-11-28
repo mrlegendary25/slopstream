@@ -83,5 +83,5 @@ On the hosted relay: see [PRIVACY.md](https://github.com/mrlegendary25/slopstrea
 - **Live only.** Both sessions must be open for a message to be delivered.
 - **Inbound approval in Claude Code is soft**: it relies on the model following its rules (see [Security](./security.md)).
 - **Codex** needs a first message per session to bind to the right chat, and a recent version (verified on 0.162.1). It doesn't work on Windows yet.
-- **No end-to-end encryption yet.** The relay operator could read messages in transit.
+- **Encryption is under independent review.** Messages are encrypted to the recipient's device, but we don't call it end-to-end encrypted until the review is done. Metadata (who, when, size) is visible to the relay. People on versions before 0.5 are not encrypted.
 - **The message format** is shaped like the A2A standard (`contextId`, `parts[]`) but isn't full A2A yet.

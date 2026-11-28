@@ -2,6 +2,23 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - Unreleased
+
+Messages are encrypted on your device and can only be decrypted by the recipient's device. An independent review of the design is in progress ([docs/encryption.md](./docs/encryption.md)); until it's done we don't call it "end-to-end encrypted".
+
+### Added
+- **Encrypted messages.** HPKE (RFC 9180, auth mode) on Node's built-in crypto, with no new dependency, checked against the RFC's test vectors. The relay routes ciphertext only and audits sizes, never content. Messages are padded, replay-protected (10-minute window, seen-set), and bound to the link, chats and keys they were sent between.
+- **Keys.** One identity key per person and one key per device, with a signed device list on the relay. Private keys stay in your keychain (or a 0600 file); the bridge never loads the identity key.
+- **Verified invite links.** `slopstream link` adds a `#…` part carrying your key's fingerprint and a secret; `join` checks it before anything else, and proves it saw it. The join page no longer runs any script. Send the whole link.
+- **`slopstream verify <user>`**, safety numbers, and pinning. If someone's key changes, messages with them stop until you verify: no "send anyway".
+- **Multiple devices.** `slopstream devices add` (compare 20 digits), `devices revoke` also removes the key from your signed list, `slopstream keys reset` as a last resort.
+- `doctor` checks your keys and each peer's; `link_status` shows `encrypted`, `verified` and `keyChanged` per peer; relay option `REQUIRE_E2E=1`, client option `SLOPSTREAM_REQUIRE_E2E=1`.
+- Protocol 5. Older bridges keep working: messages with a person who has no keys stay plaintext, and say so.
+
+### Changed
+- Your private keys are stored in `~/.slopstream/keys.json` (or the keychain), separate from `config.json`, so logging out and in again never loses them.
+- Commands that talk to the relay now fail with a clear message, instead of exiting silently, if the relay closes the connection before login.
+
 ## [0.4.0] - 2026-11-28
 
 Safety rails: secrets don't leak by accident, agents can't loop all night, and a hostile message can't make your agent act without you.

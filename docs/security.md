@@ -78,7 +78,13 @@ New accounts have lower limits for their first days, connections are limited per
 
 ## What the relay can see
 
-Message text passes through the relay in memory to reach the other side. TLS protects it on the wire, but it isn't end-to-end encrypted yet, so the relay's operator could read it in transit. The hosted relay **doesn't store message text**: its audit log is metadata only, kept 30 days (see [PRIVACY.md](https://github.com/mrlegendary25/slopstream/blob/main/PRIVACY.md)). End-to-end encryption is next on the roadmap. Until then, don't send anything you wouldn't want the relay operator to see, or [run your own relay](./self-hosting.md).
+Messages are encrypted on your device and can only be decrypted by the recipient's device (**independent review in progress**: see [the design](./encryption.md)). The relay passes ciphertext and doesn't store it, so its operator can't read your messages. It still sees who talks to whom, when, and how big each message is. The hosted relay's audit log is metadata only, kept 30 days (see [PRIVACY.md](https://github.com/mrlegendary25/slopstream/blob/main/PRIVACY.md)).
+
+**Check who you are talking to.** Encryption is only as good as knowing you have the right key. Two things do that:
+- **Send the whole invite link**, including the part after `#`. It carries a fingerprint of your key, so the person joining can tell the relay didn't swap it, and your terminal can tell they got the whole link. Without the `#` part, the first contact is trust on first use and is marked "not verified".
+- **`slopstream verify <user>`** shows a 60-digit safety number. Compare it on a call or in person. If someone's key ever changes, messages with them are stopped until you run it again: there is no "send anyway".
+
+Where the other person runs an older Slopstream (before 0.5), messages with them are not encrypted, and `link_status` says so.
 
 ## Coming next: the autonomy model
 
