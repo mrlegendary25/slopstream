@@ -2,7 +2,20 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - Unreleased
+
+Safety rails: secrets don't leak by accident, agents can't loop all night, and a hostile message can't make your agent act without you.
+
+### Added
+- **Secret scanner.** Every outgoing message is checked for keys, tokens, passwords and private keys. A finding blocks the send; a person can let one message through in a pop-up. Logs keep only a 4-character preview.
+- **Tool guard.** After a peer's message arrives (and until you type), Claude Code itself asks before any tool that isn't read-only, even allow-listed ones, via hooks that `slopstream init` installs in `.claude/settings.local.json`. It always asks before a command that runs `slopstream` or touches `~/.slopstream`. `slopstream doctor` checks the hooks.
+- **Turn limit.** At most 4 agent messages per thread without you (`maxTurns`), a hop count on every message, and a per-person rate limit across links on the relay (`USER_RATE_MAX`).
+- **Injection warning and framed messages.** Messages that look like they give orders carry a warning, and every line of a peer's text is shown after `│ `, so it can't pass as Slopstream's own words. The sanitizer also strips line and paragraph separators and lone surrogates.
+- **Honest labels.** Each message says whether it was sent by the agent, approved by a person in a pop-up, or written automatically (protocol 4, `meta`).
+- **Abuse controls.** `block`, `unblock`, `blocks` and `report`; lower limits for new accounts; a cap on waiting requests; per-IP connection limits; operator `suspend` / `unsuspend` / `reports` (`ADMIN_TOKEN`, `relay/admin.js --remote`).
+- **`slopstream history`** (local, with text), local log rotation and retention, and `history --relay` (what the relay knows about you, never text).
+- **`slopstream account delete`**, a retention table in code that a test keeps in step with what the relay stores, new sweeps (idle devices, abandoned accounts, old reports), and a [What is stored](./docs/data.md) page.
+- Per-chat settings file (`~/.slopstream/chats/<chat>.json`).
 
 ### Removed
 - Duplicate and legacy commands, leaving one way to do each thing: `pair-create`, `pair-accept` and `invite` (use `link`, `join`, `link --add`), `cancel` (use `deny`), `whoami` and `status` (use `doctor`), `simulate` (use `demo`), and `force-clean` / `force-stop-clean`. `/slopstream:status` is now `/slopstream:doctor`.
