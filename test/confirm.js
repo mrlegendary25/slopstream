@@ -97,7 +97,7 @@ check('/v1/info reports confirmLinks true and protocol 5', info.confirmLinks ===
 // ---- 1-2. the real CLI flow: link + join, one browser click each ----
 const pA = proj('A'), pB = proj('B');
 const linkA = start('alice', pA, 'link', 'web');
-const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 const joinB = start('bob', pB, 'join', url, 'api');
 const bobUrl = (await waitFor(() => joinB.out().match(/Approve in your browser: (\S+)/)))?.[1];
 check('join prints a browser link', !!bobUrl && /\/c\//.test(bobUrl), joinB.out());

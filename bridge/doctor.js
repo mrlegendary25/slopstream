@@ -11,6 +11,7 @@ import { latestVersion } from './update-check.js';
 import { RelayError } from './errors.js';
 import { loadLocalKeys, fetchDeviceList } from './keys-local.js';
 import { verifyDeviceList } from './crypto/keys.js';
+import { getPin, hostOf } from './peers.js';
 
 const START_CLAUDE = 'claude --dangerously-load-development-channels server:slopstream';
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
@@ -134,13 +135,18 @@ export async function collectChecks({ cwd = process.cwd(), chat: chatOpt, env = 
       else if (!mineList.list.devices.some(d => d.keyId === local.dk.keyId)) add('keys', false, 'this device is not in your signed device list (it was revoked or never linked)', 'slopstream devices');
       else add('keys', true, `this device's encryption key is in your signed list (${mineList.list.devices.length} device${mineList.list.devices.length > 1 ? 's' : ''})`);
       if (mine) {
-        const seen = new Set(); const parts = [];
+        const seen = new Set(); const parts = []; const badPeers = [];
         for (const p of mine.peers) {
           if (seen.has(p.user)) continue; seen.add(p.user);
           const pl = await fetchDeviceList(ws, p.user);
-          parts.push(`${p.user}: ${pl && verifyDeviceList(pl.list, pl.sig, p.user, null).ok ? 'has keys' : pl ? 'sent a list that does not verify' : 'no keys (older slopstream; messages with them are not encrypted)'}`);
+          const pin = getPin(hostOf(cfg.relay), p.user, home);
+          if (!pl) { parts.push(pin?.ik ? `${p.user}: published keys before, but the relay has none now (messages with them are stopped)` : `${p.user}: no keys (older slopstream; messages with them are not encrypted)`); continue; }
+          const v = verifyDeviceList(pl.list, pl.sig, p.user, pin ? { ik: pin.ik, dlVersion: pin.dlVersion } : null);
+          if (!v.ok) { badPeers.push(`${p.user}: ${v.reason === 'key_changed' ? 'SECURITY KEY CHANGED' : `keys do not verify (${v.reason})`}`); continue; }
+          parts.push(`${p.user}: encrypted, ${pin?.verified ? 'verified' : 'not verified (slopstream verify ' + p.user + ')'}`);
         }
-        add('peer-keys', null, `peers' keys: ${parts.join('; ')}`);
+        if (badPeers.length) add('peer-keys', false, `peers' keys: ${badPeers.join('; ')}${parts.length ? '; ' + parts.join('; ') : ''}`, `slopstream verify ${badPeers[0].split(':')[0]}`);
+        else add('peer-keys', null, `peers' keys: ${parts.join('; ')}`);
       } else add('peer-keys', null, "peers' keys: skipped");
     } catch (e) { add('keys', null, `encryption keys: could not check (${e.message})`); add('peer-keys', null, "peers' keys: skipped"); }
   }

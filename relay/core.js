@@ -28,7 +28,9 @@ function validMeta(m) {
   if (!Number.isInteger(m.hop) || m.hop < 0 || m.hop > 1000 || !META_LABELS.includes(m.label)) return null;
   return JSON.stringify(m).length <= 512 ? { hop: m.hop, label: m.label } : null;
 }
-const RECEIPT_STATUSES = ['accepted', 'declined', 'shown', 'inbox', 'read'];
+const RECEIPT_STATUSES = ['accepted', 'declined', 'shown', 'inbox', 'read', 'failed'];
+// The joiner's proof that it saw the invite link's secret fragment (b64u HMAC, 43 chars). Anything else is dropped, never rejected.
+const cleanProof = (p) => (typeof p === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(p) ? p : null);
 const CONFIRM_MAX_OPEN = 5;
 const MAX_DIRECTED_PER_DAY = 20;
 const MAX_PENDING = 5;
@@ -46,6 +48,8 @@ const html = (status, body, strict) => ({ status, body, headers: {
   ...(strict ? { 'x-frame-options': 'DENY' } : {}) } });
 // Pages where a click changes something: nothing but styles, and never framed.
 const STRICT = { csp: "default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.githubusercontent.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" };
+// The join page: styles and the inviter's avatar only. Never any script.
+const JOIN_PAGE = { csp: "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'" };
 const key = (user, chat) => `${user} ${chat}`;
 // numeric major.minor.patch compare; a missing or invalid version counts as 0.0.0. (bridge/crypto is the one exception: the relay and the clients must agree on the key formats.)
 const verParts = (v) => { const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? [+m[1], +m[2], +m[3]] : [0, 0, 0]; };
@@ -241,7 +245,8 @@ export class RelayCore {
     if (method === 'GET' && path.startsWith('/j/')) {
       let inv; try { inv = this.getInvite(decodeURIComponent(path.slice(3))); } catch { inv = undefined; }
       if (!inv || inv.requester) return html(404, gonePage());
-      return html(200, invitePage({ inviter: inv.user, inviterGithub: this.githubOf(inv.user), code: displayCode(inv.code), expiresAt: inv.exp, forUser: inv.forUser || null }));
+      // No script at all (script-src 'none'): the link's #fragment carries the invite secret, and a page that can run code could read it.
+      return html(200, invitePage({ inviter: inv.user, inviterGithub: this.githubOf(inv.user), code: displayCode(inv.code), expiresAt: inv.exp, forUser: inv.forUser || null }), JOIN_PAGE);
     }
     if (method === 'GET' && path === '/') return html(200, landingPage());
     if (path.startsWith('/c/') && (method === 'GET' || method === 'POST')) return this.confirmPageRoute(req);
@@ -466,7 +471,7 @@ export class RelayCore {
       return html(200, messagePage('Denied', 'Nothing was linked. You can close this tab.'), STRICT);
     }
     this.audit({ ev: 'confirm_ok', user: cf.user, action: a.t });
-    const r = a.t === 'accept' ? this.doAccept(cf.user, a.code, a.chat, toUser) : this.doDecision(cf.user, a.code, true, toUser);
+    const r = a.t === 'accept' ? this.doAccept(cf.user, a.code, a.chat, toUser, a.proof || null) : this.doDecision(cf.user, a.code, true, toUser);
     if (r && r.code) return html(200, messagePage('Could not link', `${r.message}. Nothing was changed.`), STRICT);
     return html(200, messagePage('Done', 'You can close this tab and go back to your terminal.'), STRICT);
   }
@@ -849,13 +854,13 @@ export class RelayCore {
     }
     return { inv };
   }
-  doAccept(user, code, chat, send) {
+  doAccept(user, code, chat, send, proof = null) {
     const r = this.checkAccept(user, code, chat);
     if (r.code) { send({ t: 'error', code: r.code, message: r.message }); return r; }
     const { inv } = r;
-    inv.requester = { user, chat, at: this.now() };
+    inv.requester = { user, chat, at: this.now(), ...(proof ? { proof } : {}) };
     this.kv.put('invite:' + inv.code, inv);
-    const msg = { t: 'pair_request', code: displayCode(inv.code), from: { user, chat, github: this.githubOf(user) }, toChat: inv.chat };
+    const msg = { t: 'pair_request', code: displayCode(inv.code), from: { user, chat, github: this.githubOf(user) }, toChat: inv.chat, ...(proof ? { proof } : {}) };
     for (const c of this.adminConnsOf(inv.user)) c.send(msg); // the inviter's human must approve
     send({ t: 'pair_waiting', code: displayCode(inv.code), message: `waiting for ${inv.user} to approve` });
     this.audit({ ev: 'pair_request', from: user, fromChat: chat, to: inv.user, toChat: inv.chat });
@@ -934,9 +939,9 @@ export class RelayCore {
           // Every existing check runs first, so a bad code fails here exactly as before; only a request that would succeed is parked.
           const r = this.checkAccept(user, m.code, chat);
           if (r.code) return err(r.code, r.message);
-          return this.parkConfirm(conn, { t: 'accept', code: r.inv.code, chat });
+          return this.parkConfirm(conn, { t: 'accept', code: r.inv.code, chat, proof: cleanProof(m.proof) });
         }
-        this.doAccept(user, m.code, chat, (o) => conn.send(o));
+        this.doAccept(user, m.code, chat, (o) => conn.send(o), cleanProof(m.proof));
         return;
       }
       case 'pair_decision': {
@@ -970,7 +975,7 @@ export class RelayCore {
       case 'list_requests': {
         const invites = this.userInvites(user).map(v => ({
           code: displayCode(v.code), kind: v.kind, chat: v.chat, expiresAt: v.exp,
-          requester: v.requester ? { user: v.requester.user, chat: v.requester.chat, github: this.githubOf(v.requester.user) } : null,
+          requester: v.requester ? { user: v.requester.user, chat: v.requester.chat, github: this.githubOf(v.requester.user), ...(v.requester.proof ? { proof: v.requester.proof } : {}) } : null,
         }));
         const incoming = this.kv.list('invite:').map(([, v]) => v)
           .filter(v => v.forUser === user.toLowerCase() && !v.requester && v.exp >= this.now() && !this.isBlocked(user, v.user))
@@ -1122,7 +1127,7 @@ export class RelayCore {
       const rw = this.connOf(target.user, target.chat);
       this.audit({ ev: 'receipt', linkId: rlink.id, from: user, to: target.user, id: String(m.id || '').slice(0, 64), status: m.status });
       // A 0.2.x bridge treats every status that is not 'accepted' as 'declined', so it only gets the two it knows.
-      if (rw && (rw.meta.v >= 3 || m.status === 'accepted' || m.status === 'declined')) rw.send({ t: 'receipt', id: String(m.id || '').slice(0, 64), from: user, status: m.status });
+      if (rw && (m.status === 'failed' ? rw.meta.v >= 5 : (rw.meta.v >= 3 || m.status === 'accepted' || m.status === 'declined'))) rw.send({ t: 'receipt', id: String(m.id || '').slice(0, 64), from: user, status: m.status });
       return;
     }
     if (m.t !== 'msg') return;

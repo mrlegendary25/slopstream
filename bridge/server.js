@@ -25,7 +25,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import fs from 'node:fs';
-import { loadConfig, logLine as rawLog, rotateLogs, codexThreadFile, pausedFile } from './config.js';
+import { loadConfig, logLine as rawLog, rotateLogs, codexThreadFile, pausedFile, defaultHome } from './config.js';
 import { makeGate, notify } from './gate.js';
 import { explain, reasonCode } from './errors.js';
 import { VERSION } from './version.js';
@@ -34,6 +34,8 @@ import { detectInjection, flagLine } from './injection.js';
 import { readActivity, writeActivity, turnCount, nextHop } from './activity.js';
 import { loadChatSettings } from './chat-settings.js';
 import { loadDeviceKey } from './keys-local.js';
+import { makePeerKeys, REFRESH_MS } from './peerkeys.js';
+import { hostOf, getPin } from './peers.js';
 import { scanSecrets, redactSecrets, describeFindings } from './secret-scan.js';
 
 const cfg = loadConfig();
@@ -52,13 +54,43 @@ const DEVICE_KEY = cfg && cfg.token ? loadDeviceKey(cfg) : null;
 const state = { ws: null, linkId: null, peers: [], connected: false, fatal: null, inbox: [], receipts: new Map() }; // receipts: msg id -> { id, to, status, at }
 // One entry per message, holding its latest status. It only moves forward; 'declined' is final.
 const RANK = { delivered: 1, accepted: 2, inbox: 3, shown: 4, read: 5 };
+const FINAL = new Set(['declined', 'failed']); // nothing moves a message on from these
 function recordReceipt(id, to, status) {
   const cur = state.receipts.get(id);
-  if (cur?.status === 'declined') return;
-  if (status !== 'declined' && cur && (RANK[cur.status] || 0) >= (RANK[status] || 0)) return;
+  if (FINAL.has(cur?.status)) return;
+  if (!FINAL.has(status) && cur && (RANK[cur.status] || 0) >= (RANK[status] || 0)) return;
   state.receipts.set(id, { id, to, status, at: new Date().toISOString() });
   if (state.receipts.size > 20) state.receipts.delete(state.receipts.keys().next().value);
 }
+// ---- Peers' keys (decision E7): fetched from the relay, checked against the pin, and a change blocks that person until `slopstream verify`.
+const pendingKeys = new Map(); // user -> [resolve]
+function fetchPeerList(user) {
+  return new Promise((resolve, reject) => {
+    if (!state.ws || state.ws.readyState !== 1) return reject(new Error('not connected'));
+    const t = setTimeout(() => { const q = (pendingKeys.get(user) || []).filter((x) => x !== done); pendingKeys.set(user, q); reject(new Error('timeout')); }, 8000);
+    const done = (m) => { clearTimeout(t); resolve(m.list ? { list: m.list, sig: m.sig } : null); };
+    pendingKeys.set(user, [...(pendingKeys.get(user) || []), done]);
+    state.ws.send(JSON.stringify({ t: 'keys_get', user }));
+  });
+}
+const peerKeys = cfg ? makePeerKeys({
+  host: hostOf(cfg.relay), home: defaultHome(), fetchList: fetchPeerList, log: (o) => logLine({ dir: 'keys', ...o }),
+  alert: ({ user, reason }) => {
+    const u = ident(user);
+    const text = reason === 'key_changed'
+      ? `@${u}'s security key changed. Messages with ${u} are stopped until you run: slopstream verify ${u}`
+      : `@${u}'s security keys could not be verified (${ident(reason)}), so messages with ${u} are stopped. Ask your user to run: slopstream verify ${u}`;
+    err(text);
+    if (PUSH) mcp.notification({ method: 'notifications/claude/channel', params: { content: `[slopstream] ${text}`, meta: { from: u, kind: 'security' } } }).catch((e) => err('could not push the key notice', e.message));
+    else notify('Slopstream', text);
+  },
+}) : null;
+const refreshPeers = () => { if (peerKeys && state.connected) peerKeys.refreshAll(state.peers.map((p) => p.user)).catch(() => {}); };
+setInterval(refreshPeers, REFRESH_MS).unref();
+// Why a blocked peer is blocked, in words an agent can pass on.
+const blockedText = (user, reason) => reason === 'key_changed'
+  ? `@${user}'s security key changed. Nothing was sent. Ask your user to run: slopstream verify ${user}`
+  : `@${user}'s security keys could not be verified (${reason}). Nothing was sent. Ask your user to run: slopstream verify ${user}`;
 const acks = new Map(); // id -> resolve
 const threads = new Map(); // thread id -> { sentAt: [ms], inHop, inAt }: what is going on in each conversation
 
@@ -136,13 +168,17 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       agent: AGENT,
       approvalPopups: GATE_MODE,
       connectedToRelay: state.connected,
-      peers: state.peers.map(p => ({ user: p.user, chat: p.chat, online: p.online, agent: p.agent })),
+      peers: state.peers.map(p => {
+        const ks = peerKeys?.peek(p.user); const pin = cfg ? getPin(hostOf(cfg.relay), p.user, defaultHome()) : null;
+        return { user: p.user, chat: p.chat, online: p.online, agent: p.agent,
+          encrypted: !!DEVICE_KEY && ks?.status === 'ok', verified: !!pin?.verified && !pin?.changed, keyChanged: ks?.status === 'blocked' || !!pin?.changed };
+      }),
       // Convenience fields for the common 2-person case; with >1 peer, use `peers` and pass "to" on send_message.
       linkedTo: state.peers[0] ? { user: state.peers[0].user, chat: state.peers[0].chat } : null,
       peerOnline: state.peers.some(p => p.online),
       ...(PUSH ? {} : { inboxWaiting: state.inbox.length }),
       ...(AGENT === 'codex' ? { codexChatBound: !!boundCodexThread() } : {}),
-      recentReceipts: [...state.receipts.values()].slice(-5),
+      recentReceipts: [...state.receipts.values()].slice(-5).map(r => r.status === 'failed' ? { ...r, detail: `${r.to}'s bridge could not verify your message` } : r),
       problem: state.fatal,
     }, null, 2));
   }
@@ -172,6 +208,11 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       target = state.peers[0];
     }
     if (!target.online) return text(`Not sent: ${target.user} is offline right now. Nothing was queued. Try again when they are online.`, true);
+    const keyState = peerKeys ? await peerKeys.current(target.user) : null;
+    if (keyState?.status === 'blocked') {
+      logLine({ dir: 'out', to: target.user, blocked: true, reason: keyState.reason });
+      return text(`Not sent: ${blockedText(target.user, keyState.reason)}`, true);
+    }
     const body = String(args.text || '').trim();
     if (!body) return text('Not sent: empty message.', true);
 
@@ -320,6 +361,16 @@ function pushToCodex(thread, text) {
 }
 
 async function deliverInbound(m) {
+  { // a peer whose keys changed (or don't verify) is dropped before anything else happens, so it can't even start the tool guard's clock
+    const peer = ident(m.from);
+    const ks = peerKeys ? await peerKeys.current(peer) : null;
+    if (ks?.status === 'blocked') {
+      logLine({ dir: 'in', from: peer, id: ident(m.id), blocked: true, reason: ks.reason });
+      err(`dropped message ${ident(m.id)} from ${peer}: ${ks.reason}`);
+      sendReceipt(ident(m.id), 'failed', peer);
+      return;
+    }
+  }
   const rawText = (m.parts && m.parts[0] && m.parts[0].text) || '';
   const body = sanitize(rawText);
   if (!body) return;
@@ -380,7 +431,7 @@ function connect() {
   state.ws = ws;
   let lastPong = Date.now(); let hb = null;
   ws.on('open', () => {
-    ws.send(JSON.stringify({ t: 'hello', v: 4, clientVersion: VERSION, user: cfg.user, token: cfg.token, chat: CHAT, agent: AGENT, ...(DEVICE_KEY ? { keyId: DEVICE_KEY.keyId } : {}) }));
+    ws.send(JSON.stringify({ t: 'hello', v: 5, clientVersion: VERSION, user: cfg.user, token: cfg.token, chat: CHAT, agent: AGENT, ...(DEVICE_KEY ? { keyId: DEVICE_KEY.keyId } : {}) }));
     // Proxies drop idle WebSockets. The literal string matters: Cloudflare answers it without waking the relay.
     hb = setInterval(() => {
       if (Date.now() - lastPong > 60000) { ws.terminate(); return; }
@@ -396,17 +447,20 @@ function connect() {
         state.connected = true; state.linkId = m.link.id; state.peers = m.members || []; state.fatal = null; backoff = 1000;
         const names = state.peers.length ? state.peers.map(p => `${p.user}${p.online ? '' : ' (offline)'}`).join(', ') : '(nobody else yet)';
         err(`linked to ${names}; agent=${AGENT}; approval pop-ups=${GATE_MODE}`);
+        refreshPeers();
         break;
       }
       case 'members': {
         state.peers = m.members || [];
         const names = state.peers.length ? state.peers.map(p => `${p.user}${p.online ? ' online' : ' offline'}`).join(', ') : '(nobody else yet)';
         err(`linked group now: ${names}`);
+        refreshPeers();
         break;
       }
+      case 'keys': { for (const r of pendingKeys.get(ident(m.user)) || []) r(m); pendingKeys.delete(ident(m.user)); break; }
       case 'ack': { const r = acks.get(m.id); if (r) { acks.delete(m.id); r(m); } break; }
       case 'receipt': {
-        const status = ['accepted', 'declined', 'shown', 'inbox', 'read'].includes(m.status) ? m.status : null;
+        const status = ['accepted', 'declined', 'shown', 'inbox', 'read', 'failed'].includes(m.status) ? m.status : null;
         if (!status) break;
         recordReceipt(ident(m.id), ident(m.from), status);
         logLine({ dir: 'receipt', from: ident(m.from), id: ident(m.id), status });

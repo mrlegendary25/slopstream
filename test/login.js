@@ -89,9 +89,9 @@ check('devices works while logged in', run('alice', TMP, 'devices').code === 0);
 // 4-7. link + join
 const pA = proj('A'), pB = proj('B'), pC = proj('C'), pD = proj('D');
 const linkA = start('alice', pA, 'link', 'web', '--yes');
-const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 check('link prints a join url', !!url, linkA.out());
-const code = url?.split('/j/')[1];
+const code = url?.split('/j/')[1].split('#')[0];
 const page = await fetch(url);
 const pageText = await page.text();
 check('join page: 200, names inviter, shows the command', page.status === 200 && pageText.includes('@alice') && pageText.includes('slopstream join'));
@@ -121,9 +121,9 @@ await BA.client.close(); await BB.client.close();
 
 // 9. later approval
 const linkLater = start('bob', pC, 'link', 'later', '--yes');
-const url2 = (await waitFor(() => linkLater.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const url2 = (await waitFor(() => linkLater.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 linkLater.p.kill('SIGKILL'); // closes the terminal
-const code2 = url2?.split('/j/')[1];
+const code2 = url2?.split('/j/')[1].split('#')[0];
 const joinC = start('carol', pD, 'join', url2, 'carolchat', '--yes');
 await waitFor(() => /Waiting for @bob/.test(joinC.out()));
 const rq = await waitFor(() => { const r = run('bob', pC, 'requests'); return /carol/.test(r.out) ? r : null; }, 8000);
@@ -139,11 +139,11 @@ check('GET /j/<code> of a used invite is 404', (await fetch(url2)).status === 40
 
 // 10b. directed invite: link @bob
 const linkDir = start('alice', proj('F'), 'link', '@bob', 'dirchat', '--yes');
-const urlDir = (await waitFor(() => linkDir.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const urlDir = (await waitFor(() => linkDir.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 check('link @bob prints a url and says only bob can use it', !!urlDir && /only @bob can use it/.test(linkDir.out()) && /slopstream requests/.test(linkDir.out()), linkDir.out());
 check('the join page says it is for bob', /This invite is for @bob/.test(await (await fetch(urlDir)).text()));
 const rqBob = run('bob', TMP, 'requests');
-check('bob sees it under "Invites for you"', /Invites for you/.test(rqBob.out) && rqBob.out.includes(urlDir.split('/j/')[1]) && /→ slopstream join/.test(rqBob.out), rqBob.out);
+check('bob sees it under "Invites for you"', /Invites for you/.test(rqBob.out) && rqBob.out.includes(urlDir.split('/j/')[1].split('#')[0]) && /→ slopstream join/.test(rqBob.out), rqBob.out);
 const joinCarolDir = run('carol', proj('G'), 'join', urlDir, 'x', '--yes');
 check('carol cannot join an invite made for bob', joinCarolDir.code === 1 && /someone else/.test(joinCarolDir.out) && /→/.test(joinCarolDir.out), joinCarolDir.out);
 const joinBobDir = start('bob', proj('H'), 'join', urlDir, 'dirjoin', '--yes');
@@ -152,8 +152,8 @@ check('bob joins with it and both print Linked!', cd1 === 0 && cd2 === 0 && /Lin
 
 // 10c. deny withdraws an invite nobody used
 const linkWd = start('alice', proj('I'), 'link', 'wd', '--yes', '--no-init');
-const urlWd = (await waitFor(() => linkWd.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
-const wd = run('alice', TMP, 'deny', urlWd.split('/j/')[1]);
+const urlWd = (await waitFor(() => linkWd.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
+const wd = run('alice', TMP, 'deny', urlWd.split('/j/')[1].split('#')[0]);
 check('deny withdraws an invite nobody used', /Withdrew invite/.test(wd.out) && (await fetch(urlWd)).status === 404, wd.out);
 linkWd.p.kill('SIGKILL');
 
