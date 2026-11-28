@@ -50,6 +50,16 @@ const person = ({ user, github }) => github
 
 // The page a person lands on after running `slopstream join` / `approve`. One click per side.
 export function confirmPage({ action, other, theirChat, myChat, id, csrf }) {
+  if (action === 'delete') {
+    return page('Delete account', `<h1>Delete your Slopstream account?</h1>
+<p>This ends every link you have, logs out every device, and deletes everything the relay holds about you. It can't be undone. Your local files stay on your computer.</p>
+<div class="card warn">Only continue if you just ran <code>slopstream account delete</code> yourself. If you didn't, click Cancel: something on your computer may be trying to delete your account.</div>
+<form method="post" action="/c/${esc(id)}">
+<input type="hidden" name="csrf" value="${esc(csrf)}">
+<button type="submit" name="decision" value="approve">Delete my account</button>
+<button type="submit" name="decision" value="deny">Cancel</button>
+</form>`);
+  }
   const q = action === 'accept'
     ? `<h1>Link your chat '${esc(myChat)}' with @${esc(other.user)}'s chat '${esc(theirChat)}'?</h1>
 <div class="card">${person(other)}</div>

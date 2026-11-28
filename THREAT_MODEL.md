@@ -1,6 +1,6 @@
 # Slopstream threat model
 
-*Version 2, for slopstream 0.3.x. Update it whenever a trust boundary, a stored secret or a delivery rule changes. Reviewed in every PR that touches `relay/`, `bridge/server.js`, `bridge/gate.js` or the CLI's linking commands.*
+*Version 3, for slopstream 0.4.x. Update it whenever a trust boundary, a stored secret or a delivery rule changes. Reviewed in every PR that touches `relay/`, `bridge/server.js`, `bridge/gate.js` or the CLI's linking commands.*
 
 Slopstream lets text written by **another person's agent** enter **your agent's** session, and your agent usually has a shell, your files and your conversation. So the question for every design choice is: *what's the worst a message, a peer, a relay or a stolen token can make happen on your machine?*
 
@@ -51,11 +51,11 @@ The most likely attacker, because a link is all it takes to put text into your s
 - Get a Codex user's agent to see a message without the person clicking **Show to my agent** (the bridge's hard gate fails closed).
 - Add people to the link without an existing member approving, or link your other projects.
 
-**Mitigations:** the untrusted wrapper and sanitiser (`bridge/server.js`); rules written into `CLAUDE.md` / `AGENTS.md` and the MCP server instructions; your agent app's permission prompts; Codex's hard gate (`bridge/gate.js`); instant `unlink` and `pause`.
+**Mitigations:** the untrusted wrapper and sanitiser; every line of a message framed with `│ ` so it can't pass as the bridge's own words; a warning when a message looks like it gives orders (`bridge/injection.js`); **the tool guard**: once a peer's message has arrived and you haven't typed since, a Claude Code hook forces Claude Code's own permission prompt for any tool that isn't read-only, even one you allow-listed (`bridge/hook.js`); **the secret scanner** on every outgoing message (`bridge/secret-scan.js`); **a turn limit** of 4 agent messages per thread without you, and a hop count; a per-user rate limit on the relay; rules in `CLAUDE.md` / `AGENTS.md`; your agent app's permission prompts; Codex's hard gate; instant `unlink`, `pause` and `block`.
 
-**Residual risk:** in Claude Code, inbound approval is **soft**: it depends on the model following its rules. A clever injection can still fool a model. If you also auto-approve tools, or run with permission prompts skipped, a fooled agent can act. The person approving each action is the real defence today.
+**Residual risk:** the injection warning is a heuristic and misses things. The tool guard is enforced by Claude Code, not by us, and **Claude Code run with permission prompts skipped (`--dangerously-skip-permissions`) ignores it**. The guard isn't available for agents without hooks (we added none for Codex, whose hard gate shows you every message first). The scanner is pattern-based: it misses secrets that don't look like a known key. A person who approves a bad action is still the last defence.
 
-**Planned:** typed messages where the receiver reclassifies and treats unclear messages as the stricter kind; a read-only responder for automatic answers, so a fooled responder has nothing dangerous it *can* do; an injection detector; outbound secret scanning; turn and budget limits (roadmap A1–A9, P2.4–P2.6).
+**Planned:** typed messages where the receiver reclassifies and treats unclear messages as the stricter kind; a read-only responder for automatic answers, so a fooled responder has nothing dangerous it *can* do; a responder budget (roadmap A1–A9).
 
 ### 2. A stranger on the internet
 
@@ -71,11 +71,11 @@ The most likely attacker, because a link is all it takes to put text into your s
 - Guess device tokens: 256 bits of randomness, and 20 failed logins per IP address per 10 minutes before the relay stops checking.
 - Start unlimited GitHub logins: 10 per IP address per hour.
 
-**Mitigations:** the join page and the CLI show the inviter's GitHub login and avatar, and warn "only continue if you know them"; approval shows the requester's GitHub login; per-user caps on open invites (20), devices (20) and links (50).
+**Mitigations:** the join page and the CLI show the inviter's GitHub login and avatar, and warn "only continue if you know them"; approval shows the requester's GitHub login; per-user caps on open invites (20), devices (20) and links (50); **lower limits for new accounts** (3 open invites, 3 named invites a day, 5 links, 2 waiting requests, for the first 7 days or while the GitHub account is under 30 days old); a cap of 5 requests waiting on others; **per-IP limits on connections**; **block** (ends shared links; their invites and requests look like nothing), **report** (stored without message content) and operator **suspend**.
 
 **Residual risk:** someone you trust being impersonated with a look-alike GitHub account. Denial of service by volume (Cloudflare absorbs much of it). Throwaway account creation.
 
-**Planned:** abuse controls on the hosted relay (block and report, caps on pending requests, limits for new accounts) (P2.8).
+**Residual risk:** a determined person with many GitHub accounts of different ages. Reports are read by the operator by hand.
 
 ### 3. Someone with your device token
 
@@ -131,7 +131,7 @@ This includes us for the hosted relay, anyone who takes over its Cloudflare or G
 - Run anything on your machine directly. A forged message still arrives through your bridge, wrapped and labelled as untrusted, exactly like a real one.
 - Get useful GitHub access: the relay requests no OAuth scopes, so even a GitHub token captured during login only reads your public profile.
 
-**Mitigations:** the hosted relay runs with `AUDIT_TEXT=0` (no message text stored); the audit log is metadata only and pruned after 30 days; the code is open source; self-hosting is supported; release and infrastructure accounts use 2FA.
+**Mitigations:** the hosted relay runs with `AUDIT_TEXT=0` (no message text stored); the audit log is metadata only and pruned after 30 days; every kind of stored record, and when it is deleted, is listed in one table (`relay/retention.js`, published as `docs/data.md`), with self-serve account deletion; the code is open source; self-hosting is supported; release and infrastructure accounts use 2FA.
 
 **Planned:** end-to-end encryption, where the relay routes only ciphertext (P2.1), with safety-number verification so a relay can't swap keys (P2.2).
 
@@ -175,3 +175,7 @@ These must stay true. A change that weakens one needs an explicit decision in th
 7. The hosted relay doesn't store message text.
 8. On a relay with confirmation on, no new person can reach your chat without a click in your browser, signed in as you on GitHub.
 9. The relay's counters hold counts only: never a name, a chat label, or message content.
+10. Every outgoing message is scanned for secrets, and a finding blocks it until a person overrides that one message in a pop-up.
+11. Where the hook is supported (Claude Code), a peer's message can't lead to a non-read-only tool call without the human confirming it.
+12. At most `maxTurns` (default 4) agent messages go out per thread without a human acting.
+13. Every kind of record the relay stores is listed in the retention table, with when it is deleted.

@@ -11,6 +11,18 @@ This covers the hosted relay at `slopstream-relay.slopstream.workers.dev`. If yo
 - **Link confirmations**, while they are open (up to 10 minutes): which of your requests is waiting for your click. Deleted when you click or when they expire. If you confirm in your browser, the relay uses your GitHub sign-in once to check it is you, and stores neither the GitHub token nor the sign-in. Your browser keeps a signed cookie (`ss_web`) for 15 minutes so you can click.
 - **Daily counters**, kept 90 days, and **no names, chat labels or message text**: how many logins, new accounts, invites, new links, delivered messages, undelivered messages, and first messages in a day. To count weekly active links the relay also keeps, per day, the internal ids of links that were used (random ids that name nobody). Reports contain only counts.
 
+## Blocks, reports and limits
+- **Blocks:** the usernames you block, until you unblock them or delete your account.
+- **Reports:** if you report someone, the relay keeps who you reported, your reason (500 characters), the time, and how many links you share. **Never message text.** Kept 180 days. You can file 5 a day. The operator reads them by hand.
+- **Limits:** short-lived counters (per IP address and per user) live in the relay's memory and are not written to storage.
+
+## Every record, and when it is deleted
+See [docs/data.md](./docs/data.md): one table, generated from the same list the code checks against.
+
+## Your own history
+- `slopstream history` shows what you sent and received, **with text**, from a log on your machine. It rotates past 5 MiB and rotated files are deleted after 90 days (`SLOPSTREAM_LOG_DAYS`). `slopstream history --clear` deletes all of it.
+- `slopstream history --relay` shows the events the relay holds about you (never text).
+
 ## On your machine
 - **Your login token** is stored in your system keychain (macOS Keychain, Windows protected storage, the Linux keyring) when there is one, and otherwise in `~/.slopstream/config.json`.
 - **A once-a-day update check**: when you run `slopstream` in a terminal, it asks the npm registry (`registry.npmjs.org/slopstream/latest`) whether a newer version exists, and saves the time in `~/.slopstream/update-check.json`. The request carries no account or machine details. This asks npm, not the relay. Turn it off with `SLOPSTREAM_NO_UPDATE_CHECK=1`.
@@ -21,4 +33,4 @@ Message text passes through the relay's memory to reach the other side and is no
 
 ## Your data
 - `slopstream logout` revokes the current device. `slopstream devices revoke <id>` revokes others.
-- To have your account and links deleted, open an issue at https://github.com/mrlegendary25/slopstream/issues (do not include secrets) until a proper contact exists.
+- **`slopstream account delete`** deletes your account: your links end, every device is logged out, and the relay deletes your account, invites, blocks and pending requests. You confirm in your browser. Entries about you already in the audit log age out on their normal 30-day schedule.

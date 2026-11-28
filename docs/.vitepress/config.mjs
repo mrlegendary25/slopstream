@@ -40,6 +40,7 @@ export default defineConfig({
           { text: 'Self-hosting', link: '/self-hosting' },
           { text: 'Testing', link: '/testing' },
           { text: 'Security', link: '/security' },
+          { text: 'What is stored', link: '/data' },
         ],
       },
       {

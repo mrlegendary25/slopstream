@@ -68,6 +68,12 @@ It checks every step, from your login to whether your teammate is online, and pr
 
 ## Sending
 
+**"Not sent: this looks like it contains ... (line N)"**: your message matched the secret scanner (a key, token, password or private key). Nothing was sent. Remove it and send again. If it's a false alarm and you really mean to send it, a pop-up asks you; say yes for that one message. See [Using Slopstream](./using.md#when-a-message-is-blocked-as-a-secret).
+
+**Claude asks me before every command after a message arrives**: that's the tool guard. Type anything in the chat and it relaxes. See [Using Slopstream](./using.md#after-a-message-arrives-your-agent-asks-before-every-command). If `slopstream doctor` says the hooks aren't installed, run `slopstream init <chat>`.
+
+**"Your agent has sent 4 messages in this thread without you"**: the turn limit. Type anything in the chat to continue.
+
 **"Not sent: the peer is offline"**: the other person's linked session isn't open. Nothing is queued; try again when they're back.
 
 **"more than one person is linked ... Pass \"to\""**: in a group, say who the message is for ("ask Priya's agent…").

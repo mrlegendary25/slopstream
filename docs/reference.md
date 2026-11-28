@@ -15,6 +15,10 @@ Commands marked 🔒 need a real terminal: an agent can't run them. Commands mar
 | `slopstream unlink <chat>` | Leave a link; it dissolves once fewer than 2 people remain |
 | `slopstream pause <chat>` / `resume <chat>` | Stop or restart a folder's session connecting, without unlinking |
 | `slopstream init <chat> [--agent claude\|codex]` | Re-wire a project folder (`.mcp.json` and `CLAUDE.md`, or `.codex/config.toml` and `AGENTS.md`). `link` and `join` do this for you |
+| `slopstream block <user>` / `unblock <user>` / `blocks` | End every link with someone and stop them reaching you; undo; list |
+| `slopstream report <user> [what happened]` | Tell the relay's operator about someone (never sends message text) |
+| `slopstream history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]` | What you sent and received (local, with text); `--relay` shows what the relay knows (no text); `--clear` deletes the local log |
+| `slopstream account delete` 🔒 🌐 | Delete your account on the relay and everything it holds about you |
 | `slopstream doctor [--chat <label>] [--json]` | Run in a project folder. Checks every step (login, relay, this folder's setup, the link, whether your teammate is online) and prints the exact fix for each problem. `--json` for scripts. Exits 1 if anything is wrong |
 | `slopstream login [--relay <url>]` | Log in with GitHub (once per machine) |
 | `slopstream devices` / `devices revoke <id>` | Every machine logged in as you / log one out |
@@ -52,6 +56,9 @@ Bridge and CLI (environment variables):
 | `SLOPSTREAM_KEYCHAIN` | on | `off` keeps your login token in a plain file instead of the system keychain |
 | `SLOPSTREAM_NO_UPDATE_CHECK` | unset | Set to anything to turn off the once-a-day "newer version" check |
 | `SLOPSTREAM_NO_BROWSER` | unset | Print links instead of opening your browser |
+| `SLOPSTREAM_LOG_DAYS` | `90` | How long rotated local logs are kept |
+
+Per-chat settings live in `~/.slopstream/chats/<chat>.json`: `guard` (the tool guard, default `true`) and `maxTurns` (messages per thread without you, default `4`).
 
 Relay settings are in [Self-hosting](./self-hosting.md#relay-settings).
 

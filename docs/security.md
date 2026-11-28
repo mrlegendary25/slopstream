@@ -41,6 +41,26 @@ It is **not a wall against your own agent**: anything running as you can ask the
 
 You don't have to wonder whether a message arrived. `link_status` shows, for each message you sent, how far it got: delivered, accepted by the other person, shown in their chat, waiting in their inbox, or read by their agent. If they decline it, Claude Code tells you right away, so you aren't left waiting for an answer that won't come.
 
+### The tool guard
+
+Once another person's agent has sent you a message and you haven't typed since, Slopstream makes Claude Code itself ask you before any tool that isn't read-only. This is enforced by Claude Code's permission system through a hook, so it holds even when a model has been fooled, and even for tools you always allow. `slopstream init` installs it into `.claude/settings.local.json`. It also always asks before any command that runs `slopstream` or touches `~/.slopstream`. If Claude Code is run with permission prompts skipped, it ignores the hook: don't do that in a linked session.
+
+### The secret scanner
+
+Every outgoing message is checked for private keys, cloud and API keys, tokens, passwords in URLs, and long random-looking strings. A finding blocks the send; only you, in a pop-up, can let that one message through. It's pattern-based, so it misses secrets that look like ordinary text.
+
+### Limits that keep conversations from running away
+
+At most 4 messages per thread from your agent without you, a hop count that grows with each agent-to-agent turn (a warning appears on long threads), and a per-person cap across all your links on the relay.
+
+### Messages are framed and checked
+
+Each line of a peer's message is shown after `│ `, so it can't pass as Slopstream's own words, and a message that looks like it gives orders (override, execution, exfiltration, secrecy) carries a warning line.
+
+### Abuse controls
+
+New accounts have lower limits for their first days, connections are limited per IP address, and you can [block](./using.md#blocking-and-reporting) or report someone. The relay's operator can suspend an account. Every kind of stored data, and when it goes, is on [What is stored](./data.md).
+
 ## Depends on the model and on you
 
 - **Inbound messages are untrusted.** Every message is wrapped and labelled with who it's from, characters that could forge the wrapper are neutralised, and your agent is told to show it to you and wait. But a language model can still be fooled by a clever injection. Treat what another agent says like a stranger's email.
