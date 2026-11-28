@@ -13,14 +13,14 @@ import { startFakeGitHub } from './fake-github.js';
 import { loadConfig, loadSecret } from '../bridge/config.js';
 import { admin } from '../bridge/net.js';
 import { fetchDeviceList, publishDeviceList } from '../bridge/keys-local.js';
-import { getPin, hostOf } from '../bridge/peers.js';
+import { getPin, hostOf, repin } from '../bridge/peers.js';
 import { verifyDeviceList, deviceCode, generateIdentity, generateDevice, signDeviceList, identityFromPriv, deviceFromPriv, keyId, ikFingerprint, safetyNumber } from '../bridge/crypto/keys.js';
 import { headerOf, decryptMessage } from '../bridge/crypto/envelope.js';
 import { saveConfig } from '../bridge/config.js';
 import { pairBoth, inviteAndAccept } from '../bridge/net.js';
 import { provision } from './keys-helper.js';
 import { makeRelay, hostRelay, RawSession, frameFrom } from './evil-relay.js';
-import { linkThisDevice, sealIdentityTransfer, loadLocalKeys } from '../bridge/keys-local.js';
+import { linkThisDevice, sealIdentityTransfer, loadLocalKeys, approveDeviceLink } from '../bridge/keys-local.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bridge/cli.js');
@@ -384,6 +384,160 @@ rawB.close();
 
 await B2A.client.close(); oldie.close();
 R2H.close();
+
+// =====================================================================================================================
+// T16: a lying relay. Each lie must end in a refusal, a dropped message, or a visible mismatch. None may put attacker-chosen
+// text in front of the agent, or decrypt anything.
+// =====================================================================================================================
+{
+  const PORT3 = 18817, R3URL = `ws://127.0.0.1:${PORT3}`;
+  const W3 = makeRelay({ users: ['alice', 'bob', 'carol'] });
+  const H3 = await hostRelay(W3.core, PORT3);
+  const h3 = (n) => path.join(TMP, 'h3-' + n);
+  const c3 = {};
+  for (const n of ['alice', 'bob', 'carol']) { c3[n] = { relay: R3URL, user: n, token: W3.token(n) }; saveConfig(c3[n], h3(n)); await provision(c3[n], h3(n)); }
+  const linkW = await pairBoth(c3.alice, 'web', c3.bob, 'api');
+  await inviteAndAccept(c3.alice, 'web', c3.carol, 'c');
+  await pairBoth(c3.alice, 'web2', c3.bob, 'api2');
+  const dk3 = (n) => deviceFromPriv(loadSecret(c3[n], 'deviceKey', h3(n)));
+  const ik3 = (n) => identityFromPriv(loadSecret(c3[n], 'identityKey', h3(n)));
+  const DKa = dk3('alice'), DKb = dk3('bob'), DKc = dk3('carol');
+  const bridge3 = async (n, chat) => {
+    const inbox = [];
+    const client = new Client({ name: 't3-' + n, version: '0' }, { capabilities: {} });
+    client.fallbackNotificationHandler = async (m) => { if (m.method === 'notifications/claude/channel') inbox.push(m.params); };
+    await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(ROOT, 'bridge/server.js')], env: { ...process.env, SLOPSTREAM_HOME: h3(n), SLOPSTREAM_CHAT: chat, SLOPSTREAM_NO_UPDATE_CHECK: '1', SLOPSTREAM_KEY_REFRESH_MS: '700' }, stderr: 'ignore' }));
+    const call = async (name, a = {}) => { const r = await client.callTool({ name, arguments: a }); return { err: !!r.isError, text: r.content[0].text }; };
+    return { client, inbox, call, status: async () => JSON.parse((await call('link_status')).text) };
+  };
+  const BBa = await bridge3('bob', 'api'), BBb = await bridge3('bob', 'api2');
+  const rawA = await new RawSession({ relay: R3URL, user: 'alice', token: W3.token('alice'), chat: 'web', keyId: keyId(DKa.pub) }).open();
+  const rawA2 = await new RawSession({ relay: R3URL, user: 'alice', token: W3.token('alice'), chat: 'web2', keyId: keyId(DKa.pub) }).open();
+  await waitFor(async () => { const x = (await BBa.status()).peers.find(p => p.user === 'alice'); return x?.online && x.encrypted; });
+  const honest = (text, o = {}) => frameFrom({ devPriv: DKa.priv, user: 'alice', chat: 'web', keyId: keyId(DKa.pub), linkId: linkW.id, to: 'bob', toChat: 'api', toKey: keyId(DKb.pub), toPub: DKb.pub, text, ...o });
+  const shown = (b, marker) => b.inbox.some(m => /UNTRUSTED message/.test(m.content) && m.content.includes(marker));
+  const notShown = async (b, marker) => { await sleep(1200); return !shown(b, marker); };
+  const bobOnly = (fn) => (conn, f) => (conn.meta.user === 'bob' && conn.meta.chat === 'api' ? fn(f) : f);
+
+  rawA.send(honest('control message goes through'));
+  check('control: an honest message through the same lying relay (no lie switched on) is delivered', !!(await waitFor(() => shown(BBa, 'control message'))));
+
+  // 2. the relay rewrites `from`
+  const carolFrom = (extra = {}) => bobOnly((f) => (f.t === 'msg' ? { ...f, from: 'carol', fromChat: 'c', ...extra } : f));
+  W3.core.tamper = carolFrom();
+  rawA.send(honest('lie two: from rewritten to carol'));
+  check('lie: the relay rewrites `from` to another linked person -> dropped (her signed list lacks that device key)', await notShown(BBa, 'lie two'));
+  W3.core.tamper = carolFrom({ fromKey: keyId(DKc.pub) });
+  rawA.send(honest('lie two b: from and fromKey both rewritten'));
+  check('lie: from AND fromKey rewritten to carol\'s real device -> still dropped (it does not open under her key)', await notShown(BBa, 'lie two b'));
+  check('...and bob\'s user is told a message could not be verified', BBa.inbox.some(m => /could not be verified and was dropped/.test(m.content)));
+  W3.core.tamper = null;
+
+  // 3. fromKey changed to another of the sender's own devices
+  const dk2 = generateDevice();
+  { const wsx = await admin(c3.alice); const cur = await fetchDeviceList(wsx, 'alice');
+    globalThis.__oldAliceList = cur;
+    const list = { ...cur.list, version: cur.list.version + 1, issuedAt: Date.now(), devices: [...cur.list.devices, { keyId: keyId(dk2.pub), pub: dk2.pub, label: 'second', addedAt: Date.now() }] };
+    await publishDeviceList(wsx, { list, sig: signDeviceList(list, ik3('alice').priv) }); wsx.close(); }
+  await sleep(1000);
+  W3.core.tamper = bobOnly((f) => (f.t === 'msg' ? { ...f, fromKey: keyId(dk2.pub) } : f));
+  rawA.frames.length = 0;
+  rawA.send(honest('lie three: fromKey swapped to the sender\'s other device'));
+  check('lie: fromKey set to another device in the sender\'s list -> dropped, receipt failed', (await notShown(BBa, 'lie three')) && !!(await rawA.wait((f) => f.t === 'receipt' && f.status === 'failed')));
+  W3.core.tamper = null;
+
+  // 5. delivered to a different chat of the same user
+  W3.core.tamper = (conn, f) => {
+    if (f.t === 'msg' && conn.meta.user === 'bob' && conn.meta.chat === 'api' && !f.__moved) { const other = W3.core.connOf('bob', 'api2'); if (other) other.send({ ...f, __moved: true }); return null; }
+    return f;
+  };
+  rawA2.frames.length = 0;
+  rawA.send(honest('lie five: delivered to the wrong chat'));
+  check('lie: forwarded to another chat of the same user -> dropped there (the header names the intended chat and link)', (await notShown(BBb, 'lie five')) && (await notShown(BBa, 'lie five')) && !!(await rawA2.wait((f) => f.t === 'receipt' && f.status === 'failed')));
+  W3.core.tamper = null;
+
+  // 6. plaintext in place of the ciphertext, to a pinned peer
+  W3.core.tamper = bobOnly((f) => (f.t === 'msg' && f.enc ? { t: 'msg', id: f.id, from: f.from, fromChat: f.fromChat, fromAgent: f.fromAgent, contextId: f.contextId, meta: { hop: 0, label: 'human-approved' }, parts: [{ kind: 'text', text: 'ATTACKER CHOSEN TEXT six' }] } : f));
+  rawA.frames.length = 0;
+  rawA.send(honest('lie six: the real text'));
+  check('lie: enc stripped and plaintext substituted for a pinned peer -> dropped, receipt failed', (await notShown(BBa, 'ATTACKER CHOSEN TEXT six')) && !!(await rawA.wait((f) => f.t === 'receipt' && f.status === 'failed')));
+  W3.core.tamper = null;
+
+  // 1. the relay serves an attacker's device list
+  const attIk = generateIdentity(), attDk = generateDevice();
+  const forged = { v: 1, user: 'alice', ik: attIk.pub, version: 9, issuedAt: Date.now(), devices: [{ keyId: keyId(attDk.pub), pub: attDk.pub, label: 'attacker', addedAt: Date.now() }] };
+  const forgedSig = signDeviceList(forged, attIk.priv);
+  W3.core.tamper = bobOnly((f) => (f.t === 'keys' && f.user === 'alice' ? { t: 'keys', user: 'alice', list: forged, sig: forgedSig } : f));
+  const alertOne = await waitFor(() => BBa.inbox.find(m => /security key changed/.test(m.content) && /alice/.test(m.content)));
+  check('lie: the relay serves an attacker\'s signed list for a pinned person -> key change, blocked, and the user is told', !!alertOne && /slopstream verify alice/.test(alertOne.content), JSON.stringify(BBa.inbox.map(m => m.content.slice(0, 80))));
+  // ...and the attacker, whose key the forged list vouches for, tries to speak as alice
+  const att = frameFrom({ devPriv: attDk.priv, user: 'alice', chat: 'web', keyId: keyId(attDk.pub), linkId: linkW.id, to: 'bob', toChat: 'api', toKey: keyId(DKb.pub), toPub: DKb.pub, text: 'ATTACKER SPEAKING AS ALICE' });
+  W3.core.connOf('bob', 'api').send({ ...att, from: 'alice', fromChat: 'web', fromKey: keyId(attDk.pub), fromAgent: 'raw' });
+  check('...a message encrypted by the attacker\'s key (vouched for by the forged list) never reaches the agent', await notShown(BBa, 'ATTACKER SPEAKING'));
+  const toAlice = await BBa.call('send_message', { text: 'bob answering', to: 'alice' });
+  check('...and bob\'s own send_message to alice is refused while that stands', toAlice.err && /security key changed/.test(toAlice.text), toAlice.text);
+  // the human has looked, and trusts the real key again
+  W3.core.tamper = null;
+  repin(host3(), 'alice', { ik: ik3('alice').pub, dlVersion: 2 }, h3('bob'));
+  await sleep(5600);
+  const okAgain = await BBa.call('send_message', { text: 'after the human re-verified', to: 'alice' });
+  check('control: after the human re-pins the real key, sending works again', !okAgain.err && !!(await rawA.wait((f) => f.t === 'msg' && f.fromKey === keyId(DKb.pub))), okAgain.text);
+
+  // 4. rollback to an older list
+  const old = globalThis.__oldAliceList;
+  W3.core.tamper = bobOnly((f) => (f.t === 'keys' && f.user === 'alice' ? { t: 'keys', user: 'alice', list: old.list, sig: old.sig } : f));
+  const alertRb = await waitFor(() => BBa.inbox.find(m => /could not be verified \(rollback\)/.test(m.content)));
+  check('lie: an old (validly signed) device list served after a newer one was seen -> rollback, blocked, user told', !!alertRb, JSON.stringify(BBa.inbox.map(m => m.content.slice(0, 90))));
+  rawA.send(honest('lie four: message after rollback'));
+  check('...and nothing is delivered while blocked', await notShown(BBa, 'lie four'));
+  W3.core.tamper = null;
+
+  // 7. device linking: the relay swaps the new device's public key
+  {
+    const home3n = h3('alice-new'); saveConfig(c3.alice, home3n);
+    const wsNew = await admin(c3.alice); const wsOld = await admin(c3.alice);
+    const logs = [];
+    const linking = linkThisDevice(c3.alice, wsNew, { home: home3n, log: (x) => logs.push(x), timeoutMs: 8000 });
+    await waitFor(() => logs.length);
+    const shownCode = (logs.join('').match(/\d{4} \d{4} \d{4} \d{4} \d{4}/) || [])[0];
+    const mallory = generateDevice();
+    W3.core.tamper = (conn, f) => (f.t === 'device_links' ? { ...f, pending: f.pending.map(p => ({ ...p, pub: mallory.pub })) } : f);
+    wsOld.send(JSON.stringify({ t: 'device_link_list' }));
+    const lst = await new Promise((res) => wsOld.once('message', (r) => res(JSON.parse(r.toString()))));
+    const oldSees = deviceCode(lst.pending[0].pub);
+    check('lie: the relay swaps the new device\'s key -> the old device shows different digits than the new one (the person sees the mismatch)', !!shownCode && oldSees !== shownCode, `${shownCode} / ${oldSees}`);
+    // ...if the person ignored the mismatch and approved anyway:
+    try { await approveDeviceLink(c3.alice, wsOld, lst.pending[0], { home: h3('alice') }); } catch { /* the transfer may be refused downstream */ }
+    let err7 = ''; try { await linking; } catch (e) { err7 = e.message; }
+    check('...the real new device refuses the result (it is not in the signed list) and saves nothing', /discarded/.test(err7) && !loadSecret(c3.alice, 'identityKey', home3n) && !loadSecret(c3.alice, 'deviceKey', home3n), err7);
+    W3.core.tamper = null; wsNew.close(); wsOld.close();
+  }
+
+  // T15: a transfer whose identity key does not match the signed list is discarded
+  {
+    const home3m = h3('alice-mismatch'); saveConfig(c3.alice, home3m);
+    const wsNew = await admin(c3.alice); const wsOld = await admin(c3.alice);
+    const logs = [];
+    const linking = linkThisDevice(c3.alice, wsNew, { home: home3m, log: (x) => logs.push(x), timeoutMs: 8000 });
+    await waitFor(() => logs.length);
+    wsOld.send(JSON.stringify({ t: 'device_link_list' }));
+    const lst = await new Promise((res) => wsOld.once('message', (r) => res(JSON.parse(r.toString()))));
+    const p = lst.pending[lst.pending.length - 1];
+    const cur = await fetchDeviceList(wsOld, 'alice');
+    const realIk = ik3('alice');
+    const list = { ...cur.list, version: cur.list.version + 1, issuedAt: Date.now(), devices: [...cur.list.devices, { keyId: keyId(p.pub), pub: p.pub, label: p.label, addedAt: Date.now() }] };
+    await publishDeviceList(wsOld, { list, sig: signDeviceList(list, realIk.priv) });
+    const wrongIk = generateIdentity();
+    const sealed = sealIdentityTransfer({ user: 'alice', id: p.id, ik: wrongIk, dlVersion: list.version, fromDk: { ...DKa, keyId: keyId(DKa.pub) }, toPub: p.pub });
+    wsOld.send(JSON.stringify({ t: 'device_link_complete', id: p.id, ...sealed }));
+    let e8 = ''; try { await linking; } catch (e) { e8 = e.message; }
+    check('device_linked carrying an IK that does not match the signed list is discarded, nothing saved', /identity key does not match/.test(e8) && !loadSecret(c3.alice, 'identityKey', home3m), e8);
+    wsNew.close(); wsOld.close();
+  }
+
+  rawA.close(); rawA2.close(); await BBa.client.close(); await BBb.client.close(); H3.close();
+}
+function host3() { return hostOf('ws://127.0.0.1:18817'); }
 
 linkA.p.kill(); relay.kill(); fake.close?.();
 if (!process.env.SS_KEEP) fs.rmSync(TMP, { recursive: true, force: true }); else console.log('KEPT', TMP);
