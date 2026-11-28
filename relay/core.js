@@ -12,8 +12,11 @@ import { migrate } from './migrations.js';
 import { ACCOUNT_IDLE_DAYS, REPORT_DAYS, DEVICE_IDLE_DAYS_DEFAULT } from './retention.js';
 import crypto from 'node:crypto';
 import { invitePage, gonePage, landingPage, confirmPage, messagePage } from './html.js';
+// The relay verifies signed device lists with the same code the clients use (one definition of the format).
+import { verifyDeviceList } from '../bridge/crypto/keys.js';
+import { isB64u } from '../bridge/crypto/b64u.js';
 
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // no i, l, o, 0, 1: hard to misread
 const ZOMBIE_MS = 75000;
 const AUTH_FAIL_MAX = 20;
@@ -26,7 +29,9 @@ function validMeta(m) {
   if (!Number.isInteger(m.hop) || m.hop < 0 || m.hop > 1000 || !META_LABELS.includes(m.label)) return null;
   return JSON.stringify(m).length <= 512 ? { hop: m.hop, label: m.label } : null;
 }
-const RECEIPT_STATUSES = ['accepted', 'declined', 'shown', 'inbox', 'read'];
+const RECEIPT_STATUSES = ['accepted', 'declined', 'shown', 'inbox', 'read', 'failed'];
+// The joiner's proof that it saw the invite link's secret fragment (b64u HMAC, 43 chars). Anything else is dropped, never rejected.
+const cleanProof = (p) => (typeof p === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(p) ? p : null);
 const CONFIRM_MAX_OPEN = 5;
 const MAX_DIRECTED_PER_DAY = 20;
 const MAX_PENDING = 5;
@@ -44,8 +49,10 @@ const html = (status, body, strict) => ({ status, body, headers: {
   ...(strict ? { 'x-frame-options': 'DENY' } : {}) } });
 // Pages where a click changes something: nothing but styles, and never framed.
 const STRICT = { csp: "default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.githubusercontent.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" };
+// The join page: styles and the inviter's avatar only. Never any script.
+const JOIN_PAGE = { csp: "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'" };
 const key = (user, chat) => `${user} ${chat}`;
-// numeric major.minor.patch compare; a missing or invalid version counts as 0.0.0. (The relay must not import from bridge/.)
+// numeric major.minor.patch compare; a missing or invalid version counts as 0.0.0. (bridge/crypto is the one exception: the relay and the clients must agree on the key formats.)
 const verParts = (v) => { const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? [+m[1], +m[2], +m[3]] : [0, 0, 0]; };
 const verLess = (a, b) => { const x = verParts(a), y = verParts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
 const normCode = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -78,6 +85,7 @@ export function configFromEnv(env) {
     minClientVersion: str(env.MIN_CLIENT_VERSION, ''),
     statsToken: str(env.STATS_TOKEN, ''),
     githubClientSecret: str(env.GITHUB_CLIENT_SECRET, ''),
+    requireE2E: ['1', 'true', 'on'].includes(str(env.REQUIRE_E2E, '').toLowerCase()), // refuse plaintext messages (the operator turns this on once most people are on 0.5)
     confirmLinks: str(env.CONFIRM_LINKS, 'auto'), // auto: on when GitHub login is fully configured; on: required; off: never
     confirmTtlMs: num(env.CONFIRM_TTL_MS, 10 * 60 * 1000),
   };
@@ -195,6 +203,7 @@ export class RelayCore {
     for (const [k, inv] of this.kv.list('invite:')) if (inv.exp < now) this.kv.del(k);
     for (const [k, d] of this.kv.list('devauth:')) if (d.exp < now) this.kv.del(k);
     for (const [k, o] of this.kv.list('oauth:')) if (o.exp < now) this.kv.del(k);
+    for (const [k, d] of this.kv.list('devlink:')) if (d.exp < now) this.kv.del(k);
     this.retentionSweep(now);
     const statsKeep = dayOf(now - 90 * 86400000);
     for (const [k] of this.kv.list('stats:')) if (k.slice('stats:'.length) < statsKeep) this.kv.del(k);
@@ -228,7 +237,7 @@ export class RelayCore {
     if (method === 'GET' && path === '/healthz') return json(200, { ok: true, protocol: PROTOCOL });
     if (method === 'GET' && path === '/v1/info') {
       const c = this.config;
-      return json(200, { protocol: PROTOCOL, github: !!c.githubClientId, confirmLinks: this.confirmEnabled(), requireE2E: false, publicUrl: c.publicUrl, minClientVersion: c.minClientVersion, maxGroupSize: c.maxGroupSize, inviteTtlSec: c.inviteTtlMs / 1000 });
+      return json(200, { protocol: PROTOCOL, github: !!c.githubClientId, confirmLinks: this.confirmEnabled(), requireE2E: c.requireE2E, publicUrl: c.publicUrl, minClientVersion: c.minClientVersion, maxGroupSize: c.maxGroupSize, inviteTtlSec: c.inviteTtlMs / 1000 });
     }
     if (method === 'GET' && path.startsWith('/v1/invite/')) {
       const inv = this.getInvite(decodeURIComponent(path.slice('/v1/invite/'.length)));
@@ -239,7 +248,8 @@ export class RelayCore {
     if (method === 'GET' && path.startsWith('/j/')) {
       let inv; try { inv = this.getInvite(decodeURIComponent(path.slice(3))); } catch { inv = undefined; }
       if (!inv || inv.requester) return html(404, gonePage());
-      return html(200, invitePage({ inviter: inv.user, inviterGithub: this.githubOf(inv.user), code: displayCode(inv.code), expiresAt: inv.exp, forUser: inv.forUser || null }));
+      // No script at all (script-src 'none'): the link's #fragment carries the invite secret, and a page that can run code could read it.
+      return html(200, invitePage({ inviter: inv.user, inviterGithub: this.githubOf(inv.user), code: displayCode(inv.code), expiresAt: inv.exp, forUser: inv.forUser || null }), JOIN_PAGE);
     }
     if (method === 'GET' && path === '/') return html(200, landingPage());
     if (path.startsWith('/c/') && (method === 'GET' || method === 'POST')) return this.confirmPageRoute(req);
@@ -372,7 +382,7 @@ export class RelayCore {
     const id = crypto.randomBytes(24).toString('base64url');
     this.kv.put('confirm:' + id, { id, user, ghId: acc.ghId, action, csrf: crypto.randomBytes(24).toString('base64url'), createdAt: now, exp: now + this.config.confirmTtlMs });
     this.audit({ ev: 'confirm_required', user, action: action.t });
-    conn.send({ t: 'confirm_required', id, url: `${this.config.publicUrl}/c/${id}`, action: action.t === 'accept' ? 'accept' : action.t === 'delete_account' ? 'delete' : 'approve', code: action.code ? displayCode(normCode(action.code)) : '', expiresInSec: this.config.confirmTtlMs / 1000 });
+    conn.send({ t: 'confirm_required', id, url: `${this.config.publicUrl}/c/${id}`, action: action.t === 'accept' ? 'accept' : action.t === 'delete_account' ? 'delete' : action.t === 'reset_keys' ? 'reset_keys' : 'approve', code: action.code ? displayCode(normCode(action.code)) : '', expiresInSec: this.config.confirmTtlMs / 1000 });
   }
 
   getConfirm(id) {
@@ -442,6 +452,14 @@ export class RelayCore {
     const a = cf.action;
     const toUser = (o) => { for (const c of this.adminConnsOf(cf.user)) c.send(o); };
     const dcode = a.code ? displayCode(normCode(a.code)) : '';
+    if (a.t === 'reset_keys') {
+      if (decision === 'deny') { this.audit({ ev: 'confirm_denied', user: cf.user, action: a.t }); toUser({ t: 'confirm_declined', id, code: '' }); return html(200, messagePage('Keys not changed', 'Your security keys were not changed. You can close this tab.'), STRICT); }
+      this.audit({ ev: 'confirm_ok', user: cf.user, action: a.t });
+      const r = this.storeKeys(cf.user, a.list, a.sig, true);
+      if (r.code) return html(200, messagePage('Could not change keys', `${r.message}. Nothing was changed.`), STRICT);
+      toUser({ t: 'keys_published', version: r.version });
+      return html(200, messagePage('Keys changed', 'Your security keys were replaced. Everyone you are linked with will see a key-change warning. You can close this tab.'), STRICT);
+    }
     if (a.t === 'delete_account') {
       if (decision === 'deny') { this.audit({ ev: 'confirm_denied', user: cf.user, action: a.t }); toUser({ t: 'confirm_declined', id, code: '' }); return html(200, messagePage('Not deleted', 'Your account was not deleted. You can close this tab.'), STRICT); }
       this.audit({ ev: 'confirm_ok', user: cf.user, action: a.t });
@@ -456,7 +474,7 @@ export class RelayCore {
       return html(200, messagePage('Denied', 'Nothing was linked. You can close this tab.'), STRICT);
     }
     this.audit({ ev: 'confirm_ok', user: cf.user, action: a.t });
-    const r = a.t === 'accept' ? this.doAccept(cf.user, a.code, a.chat, toUser) : this.doDecision(cf.user, a.code, true, toUser);
+    const r = a.t === 'accept' ? this.doAccept(cf.user, a.code, a.chat, toUser, a.proof || null) : this.doDecision(cf.user, a.code, true, toUser);
     if (r && r.code) return html(200, messagePage('Could not link', `${r.message}. Nothing was changed.`), STRICT);
     return html(200, messagePage('Done', 'You can close this tab and go back to your terminal.'), STRICT);
   }
@@ -464,6 +482,7 @@ export class RelayCore {
   // What the confirm page shows, from the live invite (the state may have changed while the request was parked).
   confirmView(cf) {
     if (cf.action.t === 'delete_account') return { action: 'delete', other: null, theirChat: '', myChat: '' };
+    if (cf.action.t === 'reset_keys') return { action: 'reset_keys', other: null, theirChat: '', myChat: '' };
     const inv = this.getInvite(cf.action.code);
     if (!inv) return null;
     if (cf.action.t === 'accept') {
@@ -623,7 +642,7 @@ export class RelayCore {
       .filter(m => !(m.user === user && m.chat === chat))
       .map(m => {
         const w = this.connOf(m.user, m.chat);
-        return { user: m.user, chat: m.chat, online: !!w, agent: w ? w.meta.agent : null };
+        return { user: m.user, chat: m.chat, online: !!w, agent: w ? w.meta.agent : null, keyId: w ? w.meta.keyId || null : null };
       });
   }
   // Push each currently-online member of `link` a fresh list of everyone else in it (membership or presence changed).
@@ -686,6 +705,7 @@ export class RelayCore {
     // Which kind of agent is behind this session (claude, codex, console...). Informational only.
     meta.agent = /^[a-z0-9_-]{1,20}$/.test(String(m.agent || '')) ? String(m.agent) : 'unknown';
     meta.v = Number(m.v) || 1;
+    meta.keyId = /^[A-Za-z0-9_-]{16}$/.test(String(m.keyId || '')) ? String(m.keyId) : null;
     meta.clientVersion = /^\d+\.\d+\.\d+/.test(String(m.clientVersion || '')) && String(m.clientVersion).length <= 20 ? String(m.clientVersion) : '0.0.0';
     const minV = this.config.minClientVersion;
     if (minV && verLess(meta.clientVersion, minV)) {
@@ -782,7 +802,7 @@ export class RelayCore {
       if (inv.user === user) this.kv.del(k);
       else if (inv.requester && inv.requester.user === user) { inv.requester = null; this.kv.put(k, inv); } // a request that can no longer be approved
     }
-    for (const prefix of ['device:', 'confirm:']) for (const [k, v] of this.kv.list(prefix)) if (v.user === user) this.kv.del(k);
+    for (const prefix of ['device:', 'confirm:', 'devlink:']) for (const [k, v] of this.kv.list(prefix)) if (v.user === user) this.kv.del(k);
     for (const prefix of [`dirinv:${user}:`, `repcount:${user}:`]) for (const [k] of this.kv.list(prefix)) this.kv.del(k);
     for (const k of ['block:' + user, 'keys:' + user, 'account:' + user]) this.kv.del(k);
     if (acc && acc.ghId !== undefined) this.kv.del('gh:' + acc.ghId);
@@ -837,13 +857,13 @@ export class RelayCore {
     }
     return { inv };
   }
-  doAccept(user, code, chat, send) {
+  doAccept(user, code, chat, send, proof = null) {
     const r = this.checkAccept(user, code, chat);
     if (r.code) { send({ t: 'error', code: r.code, message: r.message }); return r; }
     const { inv } = r;
-    inv.requester = { user, chat, at: this.now() };
+    inv.requester = { user, chat, at: this.now(), ...(proof ? { proof } : {}) };
     this.kv.put('invite:' + inv.code, inv);
-    const msg = { t: 'pair_request', code: displayCode(inv.code), from: { user, chat, github: this.githubOf(user) }, toChat: inv.chat };
+    const msg = { t: 'pair_request', code: displayCode(inv.code), from: { user, chat, github: this.githubOf(user) }, toChat: inv.chat, ...(proof ? { proof } : {}) };
     for (const c of this.adminConnsOf(inv.user)) c.send(msg); // the inviter's human must approve
     send({ t: 'pair_waiting', code: displayCode(inv.code), message: `waiting for ${inv.user} to approve` });
     this.audit({ ev: 'pair_request', from: user, fromChat: chat, to: inv.user, toChat: inv.chat });
@@ -922,9 +942,9 @@ export class RelayCore {
           // Every existing check runs first, so a bad code fails here exactly as before; only a request that would succeed is parked.
           const r = this.checkAccept(user, m.code, chat);
           if (r.code) return err(r.code, r.message);
-          return this.parkConfirm(conn, { t: 'accept', code: r.inv.code, chat });
+          return this.parkConfirm(conn, { t: 'accept', code: r.inv.code, chat, proof: cleanProof(m.proof) });
         }
-        this.doAccept(user, m.code, chat, (o) => conn.send(o));
+        this.doAccept(user, m.code, chat, (o) => conn.send(o), cleanProof(m.proof));
         return;
       }
       case 'pair_decision': {
@@ -937,6 +957,39 @@ export class RelayCore {
         this.doDecision(user, m.code, !!m.ok, (o) => conn.send(o));
         return;
       }
+      case 'device_link_request': {
+        // A new device (logged in, but without the identity key) asks an existing one to add it. The relay only carries the request
+        // and, later, the encrypted identity key; the person compares 20 digits on both screens, so a swapped `pub` is visible.
+        const pub = String(m.pub || ''), label = String(m.label || '');
+        if (!isB64u(pub, 32) || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return err('bad_message', 'invalid device link request');
+        const now = this.now();
+        const mine = this.kv.list('devlink:').filter(([, d]) => d.user === user && d.exp >= now);
+        if (mine.length >= 3) return err('too_many_pending', 'you already have 3 devices waiting to be linked');
+        const id = crypto.randomBytes(12).toString('base64url');
+        this.kv.put('devlink:' + id, { id, user, pub, label: label || 'new device', deviceId: conn.meta.deviceId || null, connId: conn.meta.id, exp: now + 10 * 60 * 1000 });
+        this.audit({ ev: 'device_link_requested', user });
+        conn.send({ t: 'device_link_waiting', id });
+        for (const c of this.adminConnsOf(user)) if (c !== conn) c.send({ t: 'device_link_pending', id, pub, label: label || 'new device', relayDeviceId: conn.meta.deviceId || null });
+        return;
+      }
+      case 'device_link_list': {
+        const now = this.now();
+        const pending = this.kv.list('devlink:').map(([, d]) => d).filter(d => d.user === user && d.exp >= now)
+          .map(d => ({ id: d.id, pub: d.pub, label: d.label, relayDeviceId: d.deviceId, expiresAt: d.exp }));
+        return conn.send({ t: 'device_links', pending });
+      }
+      case 'device_link_complete': {
+        const d = this.kv.get('devlink:' + String(m.id || ''));
+        if (!d || d.user !== user || d.exp < this.now()) return err('not_found', 'that device link request is gone');
+        if (!isB64u(m.enc, 32) || typeof m.ct !== 'string' || !/^[A-Za-z0-9_-]{1,2048}$/.test(m.ct) || !/^[A-Za-z0-9_-]{16}$/.test(String(m.fromKey || ''))) return err('bad_message', 'invalid device link answer');
+        this.kv.del('devlink:' + d.id);
+        const target = this.conns.get(d.connId);
+        this.audit({ ev: 'device_linked', user });
+        if (target && target.meta.authed) target.send({ t: 'device_linked', id: d.id, enc: m.enc, ct: m.ct, fromKey: m.fromKey });
+        return conn.send({ t: 'device_link_done', id: d.id, delivered: !!target });
+      }
+      case 'keys_publish': return this.keysPublish(conn, m);
+      case 'keys_get': return this.keysGet(conn, m);
       case 'device_list': {
         const devices = this.kv.list('device:').map(([, d]) => d).filter(d => d.user === user)
           .map(d => ({ id: d.id, label: d.label, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt, current: d.id === conn.meta.deviceId }));
@@ -956,7 +1009,7 @@ export class RelayCore {
       case 'list_requests': {
         const invites = this.userInvites(user).map(v => ({
           code: displayCode(v.code), kind: v.kind, chat: v.chat, expiresAt: v.exp,
-          requester: v.requester ? { user: v.requester.user, chat: v.requester.chat, github: this.githubOf(v.requester.user) } : null,
+          requester: v.requester ? { user: v.requester.user, chat: v.requester.chat, github: this.githubOf(v.requester.user), ...(v.requester.proof ? { proof: v.requester.proof } : {}) } : null,
         }));
         const incoming = this.kv.list('invite:').map(([, v]) => v)
           .filter(v => v.forUser === user.toLowerCase() && !v.requester && v.exp >= this.now() && !this.isBlocked(user, v.user))
@@ -1044,8 +1097,58 @@ export class RelayCore {
     }
   }
 
+  // ---- key directory (protocol 5). The relay stores signed device lists and checks every one; it can't forge one. ----
+  // Returns { version } or { code, message }. `confirmed` is true when the person approved an identity change in their browser.
+  storeKeys(user, list, sig, confirmed = false) {
+    const v = verifyDeviceList(list, sig, user, null);
+    if (!v.ok) return { code: 'bad_signature', message: `the device list was refused (${v.reason})` };
+    const cur = this.kv.get('keys:' + user);
+    if (cur && list.version <= cur.list.version) return { code: 'stale_version', message: 'a newer device list is already published' };
+    if (list.devices.length > this.config.maxDevices) return { code: 'too_many_devices', message: `at most ${this.config.maxDevices} devices` };
+    if (cur && cur.list.ik !== list.ik && !confirmed) return { reset: true };
+    this.kv.put('keys:' + user, { list, sig, updatedAt: this.now() });
+    this.audit({ ev: cur && cur.list.ik !== list.ik ? 'keys_reset' : 'keys_published', user, version: list.version });
+    return { version: list.version };
+  }
+  keysPublish(conn, m) {
+    if (conn.meta.mode !== 'admin') return;
+    const user = conn.meta.user;
+    const r = this.storeKeys(user, m.list, m.sig);
+    if (r.reset) {
+      // E8: a new identity key replaces the old one only after the person approves it in their browser.
+      if (this.needsConfirm(user)) return this.parkConfirm(conn, { t: 'reset_keys', list: m.list, sig: m.sig });
+      const r2 = this.storeKeys(user, m.list, m.sig, true);
+      return conn.send({ t: 'keys_published', version: r2.version });
+    }
+    if (r.code) return conn.send({ t: 'error', code: r.code, message: r.message });
+    conn.send({ t: 'keys_published', version: r.version });
+  }
+  // May `me` read `user`'s device list? Yes for yourself, a person you share a link with, a person with a pending invite
+  // relation to you, or whoever holds one of their open invite codes. Everyone else gets the same answer as "no keys".
+  mayReadKeys(me, user, code) {
+    if (me === user) return true;
+    if (this.links.some(l => l.members.some(x => x.user === me) && l.members.some(x => x.user === user))) return true;
+    const now = this.now();
+    for (const [, inv] of this.kv.list('invite:')) {
+      if (inv.exp < now) continue;
+      if (inv.user === user && (inv.requester?.user === me || inv.forUser === me.toLowerCase())) return true;
+      if (inv.user === me && inv.requester?.user === user) return true;
+    }
+    if (code) { const inv = this.getInvite(code); if (inv && inv.user === user) return true; }
+    return false;
+  }
+  keysGet(conn, m) {
+    const user = String(m.user || '');
+    const none = () => conn.send({ t: 'keys', user, list: null });
+    if (!NAME_RE.test(user) || this.isBlocked(conn.meta.user, user) || !this.mayReadKeys(conn.meta.user, user, m.code)) return none();
+    const k = this.kv.get('keys:' + user);
+    if (!k) return none();
+    conn.send({ t: 'keys', user, list: k.list, sig: k.sig });
+  }
+
   handleSession(conn, m) {
     const { user, chat } = conn.meta;
+    if (m.t === 'keys_get') return this.keysGet(conn, m);
     if (m.t === 'receipt') {
       // Tells the ORIGINAL SENDER what happened to their message: the receiving HUMAN let it through ('accepted') or refused it
       // ('declined'), then where it went ('shown' in the chat, waiting in the 'inbox', or 'read' by the agent).
@@ -1058,16 +1161,26 @@ export class RelayCore {
       const rw = this.connOf(target.user, target.chat);
       this.audit({ ev: 'receipt', linkId: rlink.id, from: user, to: target.user, id: String(m.id || '').slice(0, 64), status: m.status });
       // A 0.2.x bridge treats every status that is not 'accepted' as 'declined', so it only gets the two it knows.
-      if (rw && (rw.meta.v >= 3 || m.status === 'accepted' || m.status === 'declined')) rw.send({ t: 'receipt', id: String(m.id || '').slice(0, 64), from: user, status: m.status });
+      if (rw && (m.status === 'failed' ? rw.meta.v >= 5 : (rw.meta.v >= 3 || m.status === 'accepted' || m.status === 'declined'))) rw.send({ t: 'receipt', id: String(m.id || '').slice(0, 64), from: user, status: m.status });
       return;
     }
     if (m.t !== 'msg') return;
     const link = this.findLink(user, chat);
     const nack = (reason) => conn.send({ t: 'ack', id: m.id, delivered: false, reason });
     if (!link) return nack('not_linked');
-    const text = m.parts && m.parts[0] && m.parts[0].kind === 'text' ? String(m.parts[0].text) : '';
-    if (!text) return nack('empty_or_non_text');
-    if (text.length > this.config.maxText) return nack(`too_long (max ${this.config.maxText} chars)`);
+    // An encrypted message carries `enc` and `ct` instead of `parts`. The relay can't read it, so it only checks the envelope.
+    const encrypted = m.enc !== undefined || m.ct !== undefined;
+    let text = '';
+    if (encrypted) {
+      const maxCt = this.config.maxText * 4 + 4096;
+      if (!isB64u(m.enc, 32) || typeof m.ct !== 'string' || !m.ct || m.ct.length > maxCt || !/^[A-Za-z0-9_-]+$/.test(m.ct)
+        || !/^[A-Za-z0-9_-]{16}$/.test(String(m.toKey || '')) || !Number.isSafeInteger(m.sentAt) || typeof m.id !== 'string' || !m.id || m.id.length > 64) return nack('bad_message');
+    } else {
+      if (this.config.requireE2E) return nack('encryption_required');
+      text = m.parts && m.parts[0] && m.parts[0].kind === 'text' ? String(m.parts[0].text) : '';
+      if (!text) return nack('empty_or_non_text');
+      if (text.length > this.config.maxText) return nack(`too_long (max ${this.config.maxText} chars)`);
+    }
     if (!this.rateOk(link.id)) { this.audit({ ev: 'rate_limited', user, linkId: link.id }); return nack('rate_limited'); }
     if (!this.userRateOk(user)) { this.audit({ ev: 'rate_limited_user', user }); return nack('rate_limited_user'); }
 
@@ -1079,11 +1192,19 @@ export class RelayCore {
 
     const pw = this.connOf(target.user, target.chat);
     if (!pw) { this.bump('undelivered'); this.audit({ ev: 'undelivered_offline', from: user, to: target.user, linkId: link.id }); return nack('peer_offline'); }
-    const out = { t: 'msg', id: m.id, from: user, fromChat: chat, fromAgent: conn.meta.agent, contextId: String(m.contextId || m.id), parts: [{ kind: 'text', text }] };
-    const meta = validMeta(m.meta);
-    if (meta && pw.meta.v >= 4) out.meta = meta; // older bridges never see it
-    pw.send(out);
-    this.audit({ ev: 'msg', linkId: link.id, from: user, to: target.user, id: m.id, contextId: out.contextId, text, ...(meta ? { label: meta.label } : {}) });
+    if (encrypted) {
+      // Delivered only to the device key the sender encrypted for. If the peer's session now runs on another device, say so (and
+      // hand over the fresh member list), so the sender can look up the new key and try again.
+      if (pw.meta.v < 5 || pw.meta.keyId !== m.toKey) return conn.send({ t: 'ack', id: m.id, delivered: false, reason: 'device_changed', members: this.otherMembers(link, user, chat) });
+      pw.send({ t: 'msg', id: m.id, from: user, fromChat: chat, fromKey: conn.meta.keyId, fromAgent: conn.meta.agent, contextId: String(m.contextId || m.id), sentAt: m.sentAt, toKey: m.toKey, enc: m.enc, ct: m.ct });
+      this.audit({ ev: 'msg', linkId: link.id, from: user, to: target.user, id: m.id, encrypted: true, bytes: m.ct.length });
+    } else {
+      const out = { t: 'msg', id: m.id, from: user, fromChat: chat, fromAgent: conn.meta.agent, contextId: String(m.contextId || m.id), parts: [{ kind: 'text', text }] };
+      const meta = validMeta(m.meta);
+      if (meta && pw.meta.v >= 4) out.meta = meta; // older bridges never see it
+      pw.send(out);
+      this.audit({ ev: 'msg', linkId: link.id, from: user, to: target.user, id: m.id, contextId: out.contextId, text, ...(meta ? { label: meta.label } : {}) });
+    }
     conn.send({ t: 'ack', id: m.id, delivered: true, to: target.user });
     this.bump('msgs'); this.markActive(link.id);
     // Activation: a GitHub account's first delivered message, sent within 24 h of signing up.

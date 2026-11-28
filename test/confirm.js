@@ -92,12 +92,12 @@ const linksOf = async (n) => { const c = raw(n); await c.ready(); c.send({ t: 'l
 // ---- logins ----
 for (const n of ['alice', 'bob', 'carol']) check(`${n} logs in`, (await login(n)).code === 0);
 const info = await (await fetch(`${HTTP}/v1/info`)).json();
-check('/v1/info reports confirmLinks true and protocol 4', info.confirmLinks === true && info.protocol === 4, JSON.stringify(info));
+check('/v1/info reports confirmLinks true and protocol 5', info.confirmLinks === true && info.protocol === 5, JSON.stringify(info));
 
 // ---- 1-2. the real CLI flow: link + join, one browser click each ----
 const pA = proj('A'), pB = proj('B');
 const linkA = start('alice', pA, 'link', 'web');
-const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 const joinB = start('bob', pB, 'join', url, 'api');
 const bobUrl = (await waitFor(() => joinB.out().match(/Approve in your browser: (\S+)/)))?.[1];
 check('join prints a browser link', !!bobUrl && /\/c\//.test(bobUrl), joinB.out());

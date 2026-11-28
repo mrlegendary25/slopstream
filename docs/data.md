@@ -26,8 +26,8 @@ The relay keeps only what it needs to route messages and keep you safe. It does 
 | `websecret` | The relay's own key for signing browser cookies. | Never (it is the relay's, not yours). |
 | `schema` | The version of the relay's stored data. | Never. |
 | `audit` | A log of events: logins, links, who messaged whom and when, limits hit. Message text only where the operator turns that on (the hosted relay does not). | 30 days (configurable), then deleted. Account deletion adds an entry; older entries age out. |
-| `keys:` | Added in a later release: your public encryption keys (never private ones). | With the account. |
-| `devlink:` | Added in a later release: a request to add a new device, while it is pending. | Completed or after 10 minutes. |
+| `keys:` | Your signed device list: your public identity key and each device's public key and label, plus the list's signature. Never a private key. | With the account. (Replaced whenever you publish a newer list.) |
+| `devlink:` | A request to add a new device while it is pending: the new device's public key and label. | Completed or after 10 minutes; or you delete your account. |
 
 You can see what the relay knows about *you* with `slopstream history --relay`.
 

@@ -5,6 +5,7 @@ import { loadConfig, saveConfig, DEFAULT_RELAY } from './config.js';
 import { admin } from './net.js';
 import { RelayError } from './errors.js';
 import { httpBase, getJson, postJson } from './http.js';
+import { ensureKeys, keysProblem, linkThisDevice } from './keys-local.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -42,9 +43,17 @@ export async function runLogin({ relay } = {}) {
     if (r.status === 'pending') { interval = r.interval || interval; continue; }
     if (r.status === 'ok') {
       const cfg = { relay, user: r.user, token: r.token, deviceId: r.device_id, auth: 'github' };
-      const ws = await admin(cfg); ws.close();
+      const ws = await admin(cfg);
       saveConfig(cfg);
       console.log(`Logged in as ${r.user} on ${relay}`);
+      try {
+        let k = await ensureKeys(cfg, ws);
+        if (k.status === 'needs_link') { await linkThisDevice(cfg, ws); console.log('This device is linked: it has your security keys now.'); k = { status: 'ok' }; }
+        if (k.status === 'created') console.log('Made this device\'s encryption keys and published your signed device list.');
+        const problem = keysProblem(k);
+        if (problem) console.log(`\n${problem}`);
+      } catch (e) { console.log(`Could not set up encryption keys yet (${e.message}). Run: slopstream doctor`); }
+      ws.close();
       return cfg;
     }
     if (r.status === 'denied') throw new Error('Login denied on GitHub.');

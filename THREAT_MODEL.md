@@ -116,16 +116,17 @@ A confused deputy: your agent, with your permissions, doing what an inbound mess
 
 **Residual risk:** a person who clicks **Approve** on a confirm page they didn't ask for, and legacy self-hosted users with no browser confirmation. The keychain is not a wall against your own agent.
 
-**Planned:** outbound secret scanning on every message (P2.4); per-device keys, so a token isn't a bearer secret at all (P2.1, P2.3).
+**Planned:** per-device tokens that aren't bearer secrets at all.
 
 ### 5. A malicious or compromised relay operator
 
 This includes us for the hosted relay, anyone who takes over its Cloudflare or GitHub accounts, and whoever runs a self-hosted relay.
 
 **Can:**
-- Read message text in transit. **Messages aren't end-to-end encrypted yet.**
+- **Can't read message text.** Messages are encrypted on your device to the recipient's device key; the relay routes ciphertext (independent review in progress, see [docs/encryption.md](./docs/encryption.md)). It can still read the envelope: who, when, how big, and which device key.
 - See the link graph and metadata: who talks to whom and when.
-- Forge messages "from" any linked person, create links without approvals, drop or delay messages, and serve a misleading join page.
+- Create links without approvals (on a relay without browser confirmation), drop or delay messages, replay a captured message (rejected by the receiver), and serve a misleading join page.
+- Try to **swap keys**: serve the wrong device list, an old one, or a swapped key during device linking. Each is detected (below).
 
 **Can't:**
 - Run anything on your machine directly. A forged message still arrives through your bridge, wrapped and labelled as untrusted, exactly like a real one.
@@ -133,7 +134,19 @@ This includes us for the hosted relay, anyone who takes over its Cloudflare or G
 
 **Mitigations:** the hosted relay runs with `AUDIT_TEXT=0` (no message text stored); the audit log is metadata only and pruned after 30 days; every kind of stored record, and when it is deleted, is listed in one table (`relay/retention.js`, published as `docs/data.md`), with self-serve account deletion; the code is open source; self-hosting is supported; release and infrastructure accounts use 2FA.
 
-**Planned:** end-to-end encryption, where the relay routes only ciphertext (P2.1), with safety-number verification so a relay can't swap keys (P2.2).
+**Key-swap attacks and how each is caught** (each has a test in `test/encrypted.js`, section T16):
+
+| The relay... | What happens |
+|---|---|
+| serves an attacker's device list for someone you pinned | the identity key differs from the pin: that person is **blocked** until you run `slopstream verify`, and you are told |
+| serves an old (validly signed) list after a newer one | the version is lower than the pin's: **rollback**, blocked |
+| rewrites `from`, `fromKey`, the chat or the link of a message | the header is part of the authenticated data, rebuilt by the receiver from its own state: the message doesn't open, it is dropped |
+| swaps the ciphertext for plaintext | refused: plaintext is never accepted from someone who has published keys |
+| replays a captured message, or delays it past 10 minutes | refused (seen-set, time window) |
+| swaps the new device's key while you add a device | the two screens show different 20 digits |
+| serves an attacker's key to someone *first* meeting you | **not caught** unless they joined through your full invite link (its `#` part carries your key's fingerprint) or you compare safety numbers: trust on first use |
+
+**Residual risk:** first contact without the invite link's `#` part is trust on first use; metadata is visible; a compromised relay can serve a hostile join page; stealing a recipient's device key decrypts any recorded message to it (limited forward secrecy, by design).
 
 ### 6. A network observer
 
@@ -172,10 +185,13 @@ These must stay true. A change that weakens one needs an explicit decision in th
 4. The agent has no tool that changes links, approvals or who's allowed.
 5. Every inbound message reaches the agent wrapped, sanitised and labelled as untrusted, with the sender stamped by the relay.
 6. Tokens are stored by the relay only as hashes.
-7. The hosted relay doesn't store message text.
+7. The hosted relay doesn't store message text, and (0.5+) cannot read it: it only ever holds ciphertext.
 8. On a relay with confirmation on, no new person can reach your chat without a click in your browser, signed in as you on GitHub.
 9. The relay's counters hold counts only: never a name, a chat label, or message content.
 10. Every outgoing message is scanned for secrets, and a finding blocks it until a person overrides that one message in a pop-up.
 11. Where the hook is supported (Claude Code), a peer's message can't lead to a non-read-only tool call without the human confirming it.
 12. At most `maxTurns` (default 4) agent messages go out per thread without a human acting.
 13. Every kind of record the relay stores is listed in the retention table, with when it is deleted.
+14. A v0.5+ bridge never sends plaintext to, and never accepts plaintext from, a peer that has published keys.
+15. A message is shown only if it decrypts and verifies under a device key in the sender's signed device list, checked against the key you pinned.
+16. An identity-key change on the relay needs a click in your browser, on relays with confirmation on.

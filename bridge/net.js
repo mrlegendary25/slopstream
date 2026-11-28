@@ -10,15 +10,15 @@ export function admin(cfg) {
     ws.once('error', (e) => reject(new RelayError('unreachable', `Could not reach the relay at ${cfg.relay} (${e.message}).`)));
     let hb = null;
     ws.on('open', () => {
-      ws.send(JSON.stringify({ t: 'hello', v: 4, clientVersion: VERSION, user: cfg.user, token: cfg.token }));
+      ws.send(JSON.stringify({ t: 'hello', v: 5, clientVersion: VERSION, user: cfg.user, token: cfg.token }));
       // `link` and `join` can wait a long time; keep proxies from dropping the idle socket.
       hb = setInterval(() => { try { ws.send('{"t":"ping"}'); } catch { /* closing */ } }, 25000);
       hb.unref?.();
     });
-    ws.on('close', () => { if (hb) clearInterval(hb); });
+    ws.on('close', (code) => { if (hb) clearInterval(hb); reject(new RelayError(code === 4029 ? 'rate_limited' : 'relay_disconnected', code === 4029 ? 'The relay says you are connecting too fast.' : 'The relay closed the connection before logging you in.')); }); // a no-op once welcome has resolved
     const onMsg = (raw) => {
       const m = JSON.parse(raw.toString());
-      if (m.t === 'welcome') { ws.off('message', onMsg); resolve(ws); }
+      if (m.t === 'welcome') { ws.off('message', onMsg); ws.welcome = m; resolve(ws); }
       else if (m.t === 'error') reject(new RelayError(m.code, m.message));
     };
     ws.on('message', onMsg);

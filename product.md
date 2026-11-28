@@ -111,7 +111,7 @@ The main risk is **prompt injection**: text from another agent entering your age
 - Inbound text is labelled untrusted and the agent is instructed to show it and wait. A model can still be fooled by a clever injection, which is why the person stays in the loop and the agent app's normal permission prompts stay on.
 - Outgoing approval in Claude Code is its permission prompt, so users must not choose "always allow" for `send_message`. Codex gets a hard approval pop-up from the bridge itself.
 
-**Known gap:** message text passes through the relay unencrypted (TLS protects it on the wire). The hosted relay doesn't store message text, but its operator could read it in transit. End-to-end encryption is next on the roadmap.
+**Encryption:** messages are encrypted on your device and can only be decrypted by the recipient's device (independent review in progress; we don't say "end-to-end encrypted" until it's done). The relay sees who talks to whom, when, and how big a message is, never the text.
 
 ## 8. Where it stands
 

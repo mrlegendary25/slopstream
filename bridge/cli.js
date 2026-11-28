@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { loadConfig, saveConfig, deleteSecret, configFile, DEFAULT_RELAY, codexThreadFile, pausedFile, defaultHome } from './config.js';
+import { loadConfig, saveConfig, deleteSecret, deleteSecrets, configFile, DEFAULT_RELAY, codexThreadFile, pausedFile, defaultHome } from './config.js';
 import { admin, nextMsg, normCode } from './net.js';
 import { runInit } from './init.js';
 import { maybeNotifyUpdate } from './update-check.js';
@@ -15,6 +15,10 @@ import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
 import { runDoctor } from './doctor.js';
 import { readLog, formatEntry, parseSince, clearLogs, logFiles } from './history.js';
+import { ensureKeys, keysProblem, loadLocalKeys, fetchDeviceList, linkThisDevice, approveDeviceLink, removeFromDeviceList, buildDeviceList, deviceEntry, deviceLabel, saveLocalKeys, publishDeviceList } from './keys-local.js';
+import { newInviteSecret, fragmentFor, saveInviteSecret, deleteInviteSecret, sweepInviteSecrets, parseInvite, verifyJoiner } from './verified.js';
+import { getPin, pin as setPin, markVerified, repin, hostOf } from './peers.js';
+import { verifyDeviceList, ikFingerprint, safetyNumber, joinProof, deviceCode, generateIdentity, generateDevice, keyId } from './crypto/keys.js';
 import { demoUp, demoStatus, demoPeer, demoDown } from './demo.js';
 
 const args = process.argv.slice(2);
@@ -74,7 +78,7 @@ async function browserConfirms(cfg) {
 
 // Like nextMsg, but if the relay parks the request until the person confirms in the browser, show the link and keep waiting.
 // `retryHint` says what to run when the confirmation expires before anyone clicked.
-async function waitConfirming(ws, cfg, types, mine, retryHint, firstTimeout = 0) {
+async function waitConfirming(ws, cfg, types, mine, retryHint, firstTimeout = 0, what = 'linked') {
   let timeout = firstTimeout;
   for (;;) {
     const m = await nextMsg(ws, [...types, 'confirm_required', 'confirm_expired', 'confirm_declined'], timeout, mine);
@@ -83,8 +87,8 @@ async function waitConfirming(ws, cfg, types, mine, retryHint, firstTimeout = 0)
       openBrowser(m.url, { allowOrigin: httpBase(cfg.relay) });
       timeout = 0; continue;
     }
-    if (m.t === 'confirm_expired') die(`The confirmation expired. Nothing was linked.\n  → ${retryHint}`);
-    if (m.t === 'confirm_declined') die('You declined in the browser. Nothing was linked.');
+    if (m.t === 'confirm_expired') die(`The confirmation expired. Nothing was ${what}.\n  → ${retryHint}`);
+    if (m.t === 'confirm_declined') die(`You declined in the browser. Nothing was ${what}.`);
     return m;
   }
 }
@@ -95,6 +99,28 @@ async function needRelayProtocol(cfg, min, what) {
   let p = null;
   try { p = (await getJson(`${httpBase(cfg.relay)}/v1/info`)).protocol; } catch { return; } // unreachable: the command's own error will say so
   if (typeof p === 'number' && p < min) die(`This relay is older than slopstream (protocol ${p}, needs ${min}) and doesn't support ${what}.\n  → Ask the relay's operator to update it, or use a relay that does.`);
+}
+
+// A human command's connection, with this device's keys checked first (made on the very first run). Stops with the reason if they're not usable.
+async function adminKeyed(cfg) {
+  const ws = await admin(cfg);
+  let r = await ensureKeys(cfg, ws);
+  if (r.status === 'needs_link') {
+    try { r = { status: (await linkThisDevice(cfg, ws)).status }; console.log('This device is linked: it has your security keys now.'); }
+    catch (e) { ws.close(); die(e.message); }
+  }
+  const problem = keysProblem(r);
+  if (problem) { ws.close(); die(problem); }
+  if (r.status === 'created') console.log('Made this device\'s encryption keys and published your signed device list.');
+  return ws;
+}
+
+// The inviter's yes/no. A joiner whose key was verified by the invite link goes through the usual prompt (or the browser click);
+// one who could not be verified must be typed "yes" in full (or --yes), after the warning.
+async function approveVerified(vr, viaBrowser, prompt) {
+  if (vr.verified) return viaBrowser || yes || /^y(es)?$/i.test((await ask(prompt)).trim());
+  console.log(vr.note);
+  return yes || /^yes$/i.test((await ask('This person could not be verified. Type yes to approve anyway: ')).trim());
 }
 
 const needCfg = () => loadHuman() || die('Not set up. Run: slopstream login');
@@ -117,7 +143,7 @@ async function main() {
       const target = rest[0]?.startsWith('@') ? rest[0].slice(1) : null;
       const chat = (target ? rest[1] : rest[0]) || defaultChat(process.cwd());
       console.log(`Chat label: ${chat}`);
-      const ws = await admin(cfg);
+      const ws = await adminKeyed(cfg);
       ws.send(JSON.stringify({ t: 'list_links' }));
       const { links } = await nextMsg(ws, ['links'], 5000);
       const mineLink = links.find(l => l.members.some(m => m.user === cfg.user && m.chat === chat));
@@ -131,29 +157,33 @@ async function main() {
       const c = await nextMsg(ws, ['pair_code']);
       const mine = (m) => normCode(m.code) === normCode(c.code);
       const until = new Date(Date.now() + c.expiresInSec * 1000).toLocaleString();
-      console.log(`\nSend this to ${target ? `@${target}` : 'your teammate'}:\n\n  Link our agents: ${c.url || c.code}\n\n(valid for ${Math.round(c.expiresInSec / 3600)} hours, works once${target ? `, and only @${target} can use it` : ''}). Waiting for them to join... (Ctrl+C is fine; approve later with: slopstream requests)`);
+      // The secret after # never reaches the relay (browsers don't send fragments). It lets the joiner prove it saw the whole link.
+      const myIk = loadLocalKeys(cfg).ik;
+      let fullUrl = c.url || c.code;
+      if (myIk && c.url) { const sec = newInviteSecret(); saveInviteSecret(c.code, sec); fullUrl = `${c.url}#${fragmentFor(myIk.pub, sec)}`; }
+      sweepInviteSecrets();
+      console.log(`\nSend this to ${target ? `@${target}` : 'your teammate'}:\n\n  Link our agents: ${fullUrl}\n\n${myIk ? 'Send the whole link, including the part after #: it is what lets you both check each other\'s security keys.\n\n' : ''}(valid for ${Math.round(c.expiresInSec / 3600)} hours, works once${target ? `, and only @${target} can use it` : ''}). Waiting for them to join... (Ctrl+C is fine; approve later with: slopstream requests)`);
       if (target) console.log(`If @${target} uses slopstream on this relay, they'll also see it in: slopstream requests`);
       const stays = () => { console.log(`\nThe invite stays valid until ${until}. When someone uses it, approve with: slopstream requests`); process.exit(0); };
       process.on('SIGINT', stays); ws.on('close', stays);
       const viaBrowser = await browserConfirms(cfg);
       const req = await nextMsg(ws, ['pair_request'], 0, mine);
       console.log(`\n${who(req.from)} wants to link their chat "${req.from.chat}" with your chat "${chat}".`);
-      const ok = viaBrowser || yes || /^y(es)?$/i.test((await ask('Approve? [y/N] ')).trim());
+      const vr = await verifyJoiner({ ws, cfg, requester: { user: req.from.user, proof: req.proof }, code: req.code });
+      if (vr.refuse) { ws.send(JSON.stringify({ t: 'pair_decision', code: req.code, ok: false })); ws.off('close', stays); process.off('SIGINT', stays); ws.close(); die(vr.note); }
+      const ok = await approveVerified(vr, viaBrowser, `Approve? [y/N] `);
       ws.send(JSON.stringify({ t: 'pair_decision', code: req.code, ok }));
       const r = await waitConfirming(ws, cfg, ['paired', 'pair_denied'], mine, `Run: slopstream approve ${req.code}`);
       ws.off('close', stays); process.off('SIGINT', stays);
+      deleteInviteSecret(req.code);
       if (r.t === 'paired') { console.log(`Linked! ${chat} <-> ${peersOf(r.members)}`); printStart(init); } else console.log('Denied.');
       ws.close(); break;
     }
     case 'join': {
       requireHuman('join');
       const input = rest[0]; if (!input) die('usage: slopstream join <code-or-link> [chat-label]');
-      let relayFromUrl = null; let code;
-      if (/^https?:\/\//.test(input)) {
-        const u = new URL(input);
-        relayFromUrl = (u.protocol === 'https:' ? 'wss://' : 'ws://') + u.host;
-        code = normCode(u.pathname.split('/j/')[1] || '');
-      } else code = normCode(input);
+      const parsed = parseInvite(input);
+      const relayFromUrl = parsed.relay, code = parsed.code;
       if (!code) die('That does not look like an invite code or link.');
       let cfg = loadHuman();
       if (cfg && relayFromUrl && httpBase(cfg.relay) !== httpBase(relayFromUrl)) {
@@ -164,12 +194,26 @@ async function main() {
       if (inv.status === 'used') die(explain('bad_code', 'That invite was already used.'));
       if (inv.status !== 'open') die(explain('bad_code', 'That invite is unknown or has expired.'));
       const chat = rest[1] || defaultChat(process.cwd());
+      const ws = await adminKeyed(cfg);
+      // Check the inviter's security key BEFORE asking for anything: with the full link it must match the fingerprint in it.
+      const myIk = loadLocalKeys(cfg).ik;
+      let got = null; try { got = await fetchDeviceList(ws, inv.inviter, code); } catch { /* handled below */ }
+      const host = hostOf(cfg.relay);
+      const cur = getPin(host, inv.inviter);
+      const check = got ? verifyDeviceList(got.list, got.sig, inv.inviter, cur ? { ik: cur.ik, dlVersion: cur.dlVersion } : null) : { ok: false, reason: 'no_keys' };
+      const mismatch = `The security key for @${inv.inviter} doesn't match the link they sent you. Someone may be intercepting. Nothing was linked.`;
+      if (parsed.fp && !(check.ok && ikFingerprint(got.list.ik) === parsed.fp)) { ws.close(); die(mismatch); }
+      if (check.ok) { setPin(host, inv.inviter, { ik: got.list.ik, verified: !!parsed.fp, via: parsed.fp ? 'invite' : 'tofu', dlVersion: got.list.version }); }
+      else if (check.reason === 'key_changed') { ws.close(); die(`@${inv.inviter}'s security key is different from the one you pinned earlier. Nothing was linked.\n  → Run: slopstream verify ${inv.inviter}`); }
+      else if (got) { ws.close(); die(`@${inv.inviter}'s security key list did not verify (${check.reason}). Nothing was linked.`); }
+      if (check.ok && parsed.fp) console.log(`Checked: @${inv.inviter}'s security key matches the link.`);
+      else if (check.ok) console.log(`Note: this invite came without its security check (the part after # was left out), so @${inv.inviter} is not verified. Compare safety numbers after linking: slopstream verify ${inv.inviter}`);
       console.log(`Link this folder (chat "${chat}") with @${inv.inviter}'s chat "${inv.chat}"?\nTheir agent will be able to send messages here; you approve each one.`);
       const viaBrowser = await browserConfirms(cfg);
-      if (!viaBrowser && !yes && !/^y(es)?$/i.test((await ask('[y/N] ')).trim())) die('Cancelled.');
+      if (!viaBrowser && !yes && !/^y(es)?$/i.test((await ask('[y/N] ')).trim())) { ws.close(); die('Cancelled.'); }
       const init = args.includes('--no-init') ? null : await initFolder(chat);
-      const ws = await admin(cfg);
-      ws.send(JSON.stringify({ t: 'pair_accept', code, chat }));
+      const proof = parsed.s && myIk ? joinProof(parsed.s, code, cfg.user, myIk.pub) : null;
+      ws.send(JSON.stringify({ t: 'pair_accept', code, chat, ...(proof ? { proof } : {}) }));
       await waitConfirming(ws, cfg, ['pair_waiting'], (m) => normCode(m.code) === code, 'Run the same command again: slopstream join ' + input, 8000);
       console.log(`Waiting for @${inv.inviter} to approve... (you can close this; check later with: slopstream links)`);
       const r = await nextMsg(ws, ['paired', 'pair_denied'], 0, (m) => normCode(m.code) === code);
@@ -181,7 +225,21 @@ async function main() {
       break;
     }
     case 'devices': {
-      const cfg = needCfg(); const ws = await admin(cfg);
+      const cfg = needCfg(); const ws = await adminKeyed(cfg);
+      if (rest[0] === 'add') {
+        requireHuman('devices add');
+        ws.send(JSON.stringify({ t: 'device_link_list' }));
+        const { pending } = await nextMsg(ws, ['device_links'], 5000);
+        if (!pending.length) { ws.close(); die('No device is waiting to be added. On the new device, run: slopstream login   (or any slopstream command)'); }
+        for (const p of pending) {
+          console.log(`\nA device wants to be added to your account: ${p.label}\nDevice code (computed here from its key):  ${deviceCode(p.pub)}`);
+          const a = (await ask('Do these 20 digits match the other screen? Type yes: ')).trim();
+          if (!/^yes$/i.test(a)) { console.log('Skipped. If the digits differ, someone may be interfering: do not add it.'); continue; }
+          try { await approveDeviceLink(cfg, ws, p); console.log(`Added ${p.label}. It has your security keys now.`); }
+          catch (e) { ws.close(); die(e.message); }
+        }
+        ws.close(); break;
+      }
       if (rest[0] === 'revoke') {
         if (!rest[1]) die('usage: slopstream devices revoke <id-prefix>');
         ws.send(JSON.stringify({ t: 'device_list' }));
@@ -191,12 +249,39 @@ async function main() {
         ws.send(JSON.stringify({ t: 'device_revoke', id: hits[0].id }));
         await nextMsg(ws, ['device_revoked'], 5000);
         console.log(`Revoked ${hits[0].label} (${hits[0].id.slice(0, 8)}).`);
+        const res = await removeFromDeviceList(cfg, ws, hits[0].id);
+        console.log({ updated: 'Its encryption key was removed from your signed device list, so peers stop encrypting to it.',
+          absent: 'It had no key in your signed device list.',
+          no_identity_key: 'This device has no identity key, so your signed device list was not updated. Run this on a device that has one to remove its key.',
+          last_device: 'Its key is the only one in your signed device list, so the list was left as it is.' }[res]);
       } else {
         ws.send(JSON.stringify({ t: 'device_list' }));
         const { devices } = await nextMsg(ws, ['devices'], 5000);
+        const signed = await fetchDeviceList(ws, cfg.user);
+        const mineKey = loadLocalKeys(cfg).dk?.keyId;
         if (!devices.length) console.log('(no devices; this login uses a legacy token)');
-        for (const d of devices) console.log(`${d.id.slice(0, 8)}  ${d.label.padEnd(30)}  last seen ${new Date(d.lastSeenAt).toLocaleString()}${d.current ? '  (this device)' : ''}`);
+        for (const d of devices) {
+          const e = signed?.list.devices.find(x => x.relayDeviceId === d.id);
+          console.log(`${d.id.slice(0, 8)}  ${d.label.padEnd(30)}  last seen ${new Date(d.lastSeenAt).toLocaleString()}${d.current ? '  (this device)' : ''}${e ? `  key ${e.keyId}${e.keyId === mineKey ? ' (this device\'s key)' : ''}, in your signed list` : '  no key in your signed list'}`);
+        }
+        if (signed) console.log(`\nSigned device list v${signed.list.version}: ${signed.list.devices.map(d => `${d.label} [${d.keyId}]`).join(', ')}`);
       }
+      ws.close(); break;
+    }
+    case 'keys': {
+      if (rest[0] !== 'reset') die('usage: slopstream keys reset');
+      requireHuman('keys reset');
+      const cfg = needCfg();
+      console.log(`This makes new security keys for @${cfg.user}. Everyone you are linked with will see a key-change warning and must run "slopstream verify" before messages with you flow again. Your other devices will need to be linked again. Use it only if you lost every device that has your keys.`);
+      if (!/^reset$/.test((await ask('Type reset to continue: ')).trim())) die('Not reset.');
+      const ws = await admin(cfg);
+      const cur = ws.welcome?.protocol >= 5 ? await fetchDeviceList(ws, cfg.user) : die('This relay does not support security keys.');
+      const ik = generateIdentity(), dk = generateDevice(); dk.keyId = keyId(dk.pub);
+      const signed = buildDeviceList({ user: cfg.user, ik, version: (cur?.list.version || 0) + 1, devices: [deviceEntry(dk, deviceLabel(), cfg.deviceId)] });
+      ws.send(JSON.stringify({ t: 'keys_publish', ...signed }));
+      await waitConfirming(ws, cfg, ['keys_published'], () => true, 'Nothing was changed. Run: slopstream keys reset', 0, 'changed');
+      saveLocalKeys(cfg, { ik, dk });
+      console.log('Done. You have new security keys. Tell the people you are linked with to run: slopstream verify ' + cfg.user);
       ws.close(); break;
     }
     case 'logout': {
@@ -210,7 +295,7 @@ async function main() {
       break;
     }
     case 'requests': {
-      const ws = await admin(needCfg());
+      const rqcfg = needCfg(); const ws = await adminKeyed(rqcfg);
       ws.send(JSON.stringify({ t: 'list_requests' }));
       const { invites, incoming = [] } = await nextMsg(ws, ['requests'], 5000);
       if (incoming.length) {
@@ -223,6 +308,7 @@ async function main() {
         const r = v.requester;
         console.log(`${v.code}  ${v.kind}  chat "${v.chat}"  expires ${new Date(v.expiresAt).toLocaleString()}  ` +
           (r ? `REQUEST from ${r.user}${r.github ? ` (github.com/${r.github})` : ''} (chat "${r.chat}")  -> slopstream approve ${v.code}` : 'unused'));
+        if (r) { const vr = await verifyJoiner({ ws, cfg: rqcfg, requester: { user: r.user, proof: r.proof }, code: v.code }); console.log(vr.verified ? `    ✓ @${r.user}'s security key is verified by the invite link` : `    ${vr.note}`); }
       }
       ws.close(); break;
     }
@@ -231,7 +317,7 @@ async function main() {
       if (cmd === 'approve') requireHuman(cmd);
       const code = rest[0]; if (!code) die(`usage: slopstream ${cmd} <code>${cmd === 'approve' ? ' [--yes]' : ''}`);
       const apcfg = needCfg();
-      const ws = await admin(apcfg);
+      const ws = await adminKeyed(apcfg);
       ws.send(JSON.stringify({ t: 'list_requests' }));
       const { invites } = await nextMsg(ws, ['requests'], 5000);
       const v = invites.find(x => normCode(x.code) === normCode(code));
@@ -248,14 +334,42 @@ async function main() {
       if (cmd === 'approve') {
         const r = v.requester;
         console.log(`${r.user}${r.github ? ` (github.com/${r.github})` : ''} wants to link their chat "${r.chat}" with your chat "${v.chat}".`);
-        ok = (await browserConfirms(apcfg)) || yes || /^y(es)?$/i.test((await ask('Approve? [y/N] ')).trim());
+        const vr = await verifyJoiner({ ws, cfg: apcfg, requester: { user: r.user, proof: r.proof }, code: v.code });
+        if (vr.refuse) { ws.send(JSON.stringify({ t: 'pair_decision', code: v.code, ok: false })); ws.close(); die(vr.note); }
+        ok = await approveVerified(vr, await browserConfirms(apcfg), 'Approve? [y/N] ');
       }
       const mine = (m) => normCode(m.code) === normCode(v.code);
       const done = waitConfirming(ws, apcfg, ['paired', 'pair_denied'], mine, `Run: slopstream approve ${v.code}`, cmd === 'approve' ? 0 : 5000);
       ws.send(JSON.stringify({ t: 'pair_decision', code: v.code, ok }));
       const r = await done;
+      deleteInviteSecret(v.code);
       console.log(r.t === 'paired' ? `Linked: ${v.chat} <-> ${r.members.map(p => `${p.user}/${p.chat}`).join(', ')}` : 'Denied.');
       ws.close(); break;
+    }
+    case 'verify': {
+      requireHuman('verify');
+      const peer = (rest[0] || '').replace(/^@/, '');
+      if (!peer) die('usage: slopstream verify <user>');
+      const cfg = needCfg(); const ws = await adminKeyed(cfg);
+      const mine = loadLocalKeys(cfg).ik;
+      if (!mine) { ws.close(); die('This relay does not support security keys yet, so there is nothing to verify.'); }
+      let got = null; try { got = await fetchDeviceList(ws, peer); } catch { /* handled below */ }
+      ws.close();
+      if (!got) die(`@${peer} has no security keys we can see. Either you are not linked with them, or they use an older slopstream (their messages are not encrypted).`);
+      const host = hostOf(cfg.relay);
+      const cur = getPin(host, peer);
+      const v = verifyDeviceList(got.list, got.sig, peer, cur ? { ik: cur.ik, dlVersion: cur.dlVersion } : null);
+      const shown = () => safetyNumber(cfg.user, mine.pub, peer, got.list.ik);
+      if (!v.ok && v.reason !== 'key_changed') die(`@${peer}'s security keys did not verify (${v.reason}). Nothing was changed.\n  → Do not trust messages from them until you have spoken to them another way.`);
+      if (!v.ok) {
+        console.log(`@${peer}'s security key CHANGED since you last verified.\nThis happens when they reset their keys or reinstalled slopstream. It can also mean someone is intercepting your messages.\nMessages with ${peer} stay stopped until you decide.\n`);
+      } else if (cur?.verified) console.log(`@${peer} is already verified. Showing the number again:\n`);
+      console.log(`Safety number for you and @${peer}:\n\n${shown().text.replace(/^/gm, '  ')}\n`);
+      const a = (await ask(`Does @${peer} see the same 60 digits? (compare on a call or in person) [type yes] `)).trim();
+      if (!/^yes$/i.test(a)) die('Not verified. Nothing was changed.');
+      if (!v.ok) { repin(host, peer, { ik: got.list.ik, dlVersion: got.list.version }); console.log(`Done. @${peer}'s new key is pinned and verified. Messages with them can resume.`); }
+      else { setPin(host, peer, { ik: got.list.ik, verified: true, via: 'verify', dlVersion: got.list.version }); markVerified(host, peer); console.log(`Verified @${peer}.`); }
+      break;
     }
     case 'account': {
       if (rest[0] !== 'delete') die('usage: slopstream account delete');
@@ -268,9 +382,9 @@ async function main() {
       await waitConfirming(ws, cfg, ['account_deleted'], () => true, 'Nothing was deleted. Run: slopstream account delete');
       console.log(`Your account was deleted from the relay.`);
       if (/^y(es)?$/i.test((await ask('Also delete the local settings and message history in ' + defaultHome() + '? [y/N] ')).trim())) {
-        deleteSecret(cfg); fs.rmSync(defaultHome(), { recursive: true, force: true });
+        deleteSecret(cfg); deleteSecrets(cfg); fs.rmSync(defaultHome(), { recursive: true, force: true });
         console.log('Deleted. To remove the command too: npm uninstall -g slopstream');
-      } else { deleteSecret(cfg); fs.rmSync(configFile(), { force: true }); console.log('Your login on this machine was removed; your message history is kept (slopstream history --clear deletes it).'); }
+      } else { deleteSecret(cfg); deleteSecrets(cfg); fs.rmSync(configFile(), { force: true }); console.log('Your login on this machine was removed; your message history is kept (slopstream history --clear deletes it).'); }
       ws.close(); break;
     }
     case 'history': {
@@ -409,6 +523,7 @@ usage: slopstream <command>
   approve <code> [--yes]             let in someone who used your invite (also later, after you closed link)
   deny <code>                        refuse such a request, or withdraw an invite nobody used
   links                              your links, and who is online in each
+  verify <user>                      compare the safety number with someone (do it on a call or in person)
   account delete                     delete your account on the relay and everything it holds about you
   history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]
                                       what you sent and received (local, with text); --relay shows what the relay knows (no text)
@@ -419,7 +534,8 @@ usage: slopstream <command>
   init <chat> [--agent claude|codex] (in a project folder) re-wire this folder for Claude Code or Codex
   doctor [--chat <label>] [--json]   check every step (login, relay, this folder, link) and print the fix for each problem
   login [--relay <url>]              log in with GitHub (once per machine)
-  devices [revoke <id>]              list (or revoke) the devices logged in as you
+  devices [add|revoke <id>]          list the devices logged in as you; add a new one (compare 20 digits) or revoke one
+  keys reset                         last resort: make new security keys (everyone you're linked with must verify you again)
   logout                             revoke this device and forget the login
   setup <relay-url> <user> <token>   self-hosted relay without GitHub: save the token its admin gave you
   demo up|status|peer|down           test everything on THIS machine alone (see docs/testing.md)`);

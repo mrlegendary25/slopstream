@@ -20,6 +20,7 @@ const page = (title, body) => `<!doctype html><html lang="en"><head><meta charse
 
 const COPY_JS = `<script>document.querySelectorAll('button[data-c]').forEach(function(b){b.onclick=function(){navigator.clipboard.writeText(b.dataset.c).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)})}})</script>`;
 
+const plain = (c) => `<div class="card"><code>${esc(c)}</code></div>`;
 const cmd = (c) => `<div class="card cmd"><code>${esc(c)}</code><button data-c="${esc(c)}">Copy</button></div>`;
 
 export function invitePage({ inviter, inviterGithub, code, expiresAt, forUser }) {
@@ -30,14 +31,13 @@ export function invitePage({ inviter, inviterGithub, code, expiresAt, forUser })
 <h1>${who} wants your agents to be able to ask each other</h1>
 <p>Slopstream lets your agent consult @${esc(inviter)}'s agent directly (Claude Code, Codex), instead of you two copy-pasting between them. You approve every message.</p>
 <ol>
-<li>Install once (needs Node 20+):</li>${cmd('npm install -g slopstream')}
+<li>Install once (needs Node 20+):</li>${plain('npm install -g slopstream')}
 <li>Open a terminal <b>in the project folder</b> you want to link</li>
-<li>Run:</li>${cmd(`slopstream join ${code}`)}
+<li>Copy the <b>whole link you received</b>, including everything after the <code>#</code>, and run:</li><div class="card"><code>slopstream join '&lt;that link&gt;'</code></div>
 </ol>
 ${forUser ? `<div class="card">This invite is for @${esc(forUser)}.</div>` : ''}
 <div class="card warn">Only continue if you know @${esc(inviter)}. Their agent will be able to send messages to your agent; you approve each one.</div>
-<p class="muted">This link expires ${esc(new Date(expiresAt).toUTCString())} and works once. <a href="${REPO}">slopstream on GitHub</a> · <a href="${REPO}/blob/main/PRIVACY.md">Privacy</a></p>
-${COPY_JS}`);
+<p class="muted">This link expires ${esc(new Date(expiresAt).toUTCString())} and works once. <a href="${REPO}">slopstream on GitHub</a> · <a href="${REPO}/blob/main/PRIVACY.md">Privacy</a></p>`);
 }
 
 export const gonePage = ({ what } = {}) => page(what === 'request' ? 'Request expired' : 'Invite expired', `<h1>${what === 'request' ? 'Request not found' : 'Invite not found'}</h1><p>${what === 'request' ? 'This confirmation link has expired or was already used. Run the command in your terminal again.' : 'This invite link has expired or was already used. Ask for a new one.'}</p><p class="muted"><a href="${REPO}">slopstream on GitHub</a></p>`);
@@ -57,6 +57,16 @@ export function confirmPage({ action, other, theirChat, myChat, id, csrf }) {
 <form method="post" action="/c/${esc(id)}">
 <input type="hidden" name="csrf" value="${esc(csrf)}">
 <button type="submit" name="decision" value="approve">Delete my account</button>
+<button type="submit" name="decision" value="deny">Cancel</button>
+</form>`);
+  }
+  if (action === 'reset_keys') {
+    return page('Replace security keys', `<h1>Replace your Slopstream security keys?</h1>
+<p>This gives your account a new identity key. Everyone you are linked with will see a key-change warning and must check your safety number again before messages flow.</p>
+<div class="card warn">Only continue if you just ran <code>slopstream keys reset</code> yourself. If you didn't, click Cancel: something on your computer may be trying to take over your identity.</div>
+<form method="post" action="/c/${esc(id)}">
+<input type="hidden" name="csrf" value="${esc(csrf)}">
+<button type="submit" name="decision" value="approve">Replace my keys</button>
 <button type="submit" name="decision" value="deny">Cancel</button>
 </form>`);
   }

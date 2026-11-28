@@ -3,6 +3,7 @@ process.env.SLOPSTREAM_KEYCHAIN = 'off'; // tests must never touch the real keyc
 import crypto from 'node:crypto';
 import { RelayCore, configFromEnv, statsReport } from '../relay/core.js';
 import { MemKV } from '../relay/kv-mem.js';
+import { generateIdentity, generateDevice, keyId, signDeviceList } from '../bridge/crypto/keys.js';
 
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { if (cond) { pass++; console.log('PASS ', name); } else { fail++; console.log('FAIL ', name, extra); } };
@@ -159,7 +160,7 @@ function world(env = {}, kv2 = newKv()) {
 
   const w = mk();
   const info = await get(w, '/v1/info');
-  check('/v1/info with client id', info.j.github === true && info.j.publicUrl === 'https://r.test' && info.j.protocol === 4 && info.j.minClientVersion === '');
+  check('/v1/info with client id', info.j.github === true && info.j.publicUrl === 'https://r.test' && info.j.protocol === 5 && info.j.minClientVersion === '');
   check('/v1/info without client id', (await get(mk({ GITHUB_CLIENT_ID: '' }), '/v1/info')).j.github === false);
   check('start without client id -> 404', (await post(mk({ GITHUB_CLIENT_ID: '' }), '/v1/auth/github/start', {})).status === 404);
 
@@ -179,7 +180,7 @@ function world(env = {}, kv2 = newKv()) {
   check('device label sanitized', w.kv.list('device:')[0][1].label === 'my laptop');
   check('no GitHub token stored anywhere', !JSON.stringify([...w.kv.m]).includes('gho-x'));
   const s1 = helloOn(w, 'dana', ok1.token);
-  check('device token authenticates a hello', last(s1, 'welcome')?.user === 'dana' && last(s1, 'welcome')?.protocol === 4);
+  check('device token authenticates a hello', last(s1, 'welcome')?.user === 'dana' && last(s1, 'welcome')?.protocol === 5);
   const s1b = helloOn(w, '', ok1.token);
   check('device token works without a user field', last(s1b, 'welcome')?.user === 'dana');
   const mismatch = helloOn(w, 'alice', ok1.token);
@@ -688,7 +689,148 @@ function world(env = {}, kv2 = newKv()) {
   check('hello without clientVersion is allowed when no minimum is set', last(hi(free.c2, {}), 'welcome')?.mode === 'admin');
   const infoOf = async (c2) => JSON.parse((await c2.handleHttp({ method: 'GET', path: '/v1/info', body: '', ip: '' })).body);
   const gi = await infoOf(g.c2);
-  check('/v1/info reports protocol 4, minClientVersion and requireE2E', gi.protocol === 4 && gi.minClientVersion === '0.3.0' && gi.requireE2E === false);
+  check('/v1/info reports protocol 5, minClientVersion and requireE2E', gi.protocol === 5 && gi.minClientVersion === '0.3.0' && gi.requireE2E === false);
+}
+
+// ---- T12: key directory (protocol 5) ----
+{
+  const t = clock;
+  const mkList = (user, ik, version, devs, extra = {}) => {
+    const list = { v: 1, user, ik: ik.pub, version, issuedAt: t, devices: devs.map((d, i) => ({ keyId: keyId(d.pub), pub: d.pub, label: 'dev' + i, addedAt: t })), ...extra };
+    return { list, sig: signDeviceList(list, ik.priv) };
+  };
+  const mk = (env = {}) => {
+    const k = new MemKV({ users: { alice: sha('ta'), bob: sha('tb'), carol: sha('tc') } });
+    const c2 = new RelayCore({ kv: k, config: configFromEnv({ IP_CONN_MAX: '1000', ...env }), now: () => clock });
+    const hi = (u, tok, chat, extra = {}) => { const c = new FakeConn(); c2.openConn(c, { ip: '3.3.3.3' }); c2.onMessage(c, JSON.stringify({ t: 'hello', v: 5, user: u, token: tok, ...(chat ? { chat } : {}), ...extra })); return c; };
+    const sy = (c, o) => c2.onMessage(c, JSON.stringify(o));
+    return { c2, k, hi, sy };
+  };
+  const W = mk();
+  const ikA = generateIdentity(), dkA = generateDevice(), dkA2 = generateDevice();
+  const a = W.hi('alice', 'ta');
+  const v1 = mkList('alice', ikA, 1, [dkA]);
+  W.sy(a, { t: 'keys_publish', ...v1 });
+  check('keys_publish accepts a valid list', last(a, 'keys_published')?.version === 1 && W.k.get('keys:alice').list.version === 1);
+  const bad = { ...v1, sig: v1.sig.replace(/^./, v1.sig[0] === 'A' ? 'B' : 'A') };
+  W.sy(a, { t: 'keys_publish', list: { ...v1.list, version: 2 }, sig: bad.sig });
+  check('keys_publish rejects a bad signature', last(a, 'error')?.code === 'bad_signature');
+  const other = mkList('bob', ikA, 2, [dkA]);
+  W.sy(a, { t: 'keys_publish', ...other });
+  check('keys_publish rejects a list for another user', last(a, 'error')?.code === 'bad_signature' && W.k.get('keys:alice').list.version === 1);
+  W.sy(a, { t: 'keys_publish', ...v1 });
+  check('keys_publish rejects a stale version', last(a, 'error')?.code === 'stale_version');
+  const many = Array.from({ length: 21 }, () => generateDevice());
+  W.sy(a, { t: 'keys_publish', ...mkList('alice', ikA, 5, many) });
+  check('keys_publish rejects more than 20 devices', ['too_many_devices', 'bad_signature'].includes(last(a, 'error')?.code) && W.k.get('keys:alice').list.version === 1);
+  const small = mk({ MAX_DEVICES: '1' }); const sa = small.hi('alice', 'ta');
+  small.sy(sa, { t: 'keys_publish', ...mkList('alice', ikA, 1, [dkA, dkA2]) });
+  check('keys_publish honours the configured device cap', last(sa, 'error')?.code === 'too_many_devices');
+  W.sy(a, { t: 'keys_publish', ...mkList('alice', ikA, 2, [dkA, dkA2]) });
+  check('a newer list from the same identity key replaces it without confirmation', last(a, 'keys_published')?.version === 2 && W.k.get('keys:alice').list.devices.length === 2);
+  const mkey = { v: 1, user: 'alice', ik: ikA.pub, version: 3, issuedAt: t, devices: [{ keyId: 'AAAAAAAAAAAAAAAA', pub: dkA.pub, label: 'x', addedAt: t }] };
+  W.sy(a, { t: 'keys_publish', list: mkey, sig: signDeviceList(mkey, ikA.priv) });
+  check('keys_publish rejects a keyId that does not match its key', last(a, 'error')?.code === 'bad_signature');
+
+  // identity change: no confirmation on a relay without GitHub, browser confirmation on one with
+  const ikA2 = generateIdentity();
+  W.sy(a, { t: 'keys_publish', ...mkList('alice', ikA2, 3, [dkA]) });
+  check('an identity change on a relay without confirmation goes through (and is audited)', last(a, 'keys_published')?.version === 3 && W.k.audit.some(e => e.ev === 'keys_reset' && e.user === 'alice'));
+  const C = mk({ PUBLIC_URL: 'https://r.test', GITHUB_CLIENT_ID: 'c', GITHUB_CLIENT_SECRET: 's' });
+  C.k.put('account:alice', { name: 'alice', ghId: 21, ghLogin: 'alice', createdAt: t, ghCreatedAt: null }); C.k.put('gh:21', 'alice');
+  C.k.put('device:' + sha('sst_alice'), { id: 'dev-a', user: 'alice', label: 'x', createdAt: t, lastSeenAt: t });
+  const ca = C.hi('alice', 'sst_alice');
+  C.sy(ca, { t: 'keys_publish', ...mkList('alice', ikA, 1, [dkA]) });
+  check('the first publish needs no confirmation', last(ca, 'keys_published')?.version === 1);
+  C.sy(ca, { t: 'keys_publish', ...mkList('alice', ikA2, 2, [dkA]) });
+  const cr = last(ca, 'confirm_required');
+  check('identity change needs browser confirmation', !!cr && cr.action === 'reset_keys' && C.k.get('keys:alice').list.ik === ikA.pub);
+  const sess = C.c2.signSession({ u: 'alice', gh: 21, exp: t + 1e6 });
+  const pg = await C.c2.handleHttp({ method: 'GET', path: '/c/' + cr.id, headers: { cookie: 'ss_web=' + sess }, body: '', ip: '' });
+  check('the confirm page says what replacing keys does', pg.status === 200 && /Replace your Slopstream security keys/.test(pg.body));
+  const csrf = C.k.get('confirm:' + cr.id).csrf;
+  await C.c2.handleHttp({ method: 'POST', path: '/c/' + cr.id, headers: { cookie: 'ss_web=' + sess }, body: `csrf=${csrf}&decision=approve`, ip: '' });
+  check('...and after Approve the new list is stored', C.k.get('keys:alice').list.ik === ikA2.pub && !!last(ca, 'keys_published'));
+  C.sy(ca, { t: 'keys_publish', ...mkList('alice', ikA, 3, [dkA]) });
+  const cr2 = last(ca, 'confirm_required');
+  await C.c2.handleHttp({ method: 'POST', path: '/c/' + cr2.id, headers: { cookie: 'ss_web=' + sess }, body: `csrf=${C.k.get('confirm:' + cr2.id).csrf}&decision=deny`, ip: '' });
+  check('...and after Deny the stored list is unchanged', C.k.get('keys:alice').list.ik === ikA2.pub && !!last(ca, 'confirm_declined'));
+
+  // keys_get access rules
+  const G = mk();
+  const ikB = generateIdentity(), dkB = generateDevice(), ikC = generateIdentity(), dkC = generateDevice();
+  const ga = G.hi('alice', 'ta'), gb = G.hi('bob', 'tb'), gc = G.hi('carol', 'tc');
+  G.sy(ga, { t: 'keys_publish', ...mkList('alice', ikA, 1, [dkA]) });
+  G.sy(gb, { t: 'keys_publish', ...mkList('bob', ikB, 1, [dkB]) });
+  G.sy(gc, { t: 'keys_publish', ...mkList('carol', ikC, 1, [dkC]) });
+  const got = (c, user, code) => { G.sy(c, { t: 'keys_get', user, ...(code ? { code } : {}) }); return [...c.sent].reverse().find(m => m.t === 'keys' && m.user === user); };
+  check('keys_get: a stranger gets null', got(gb, 'alice').list === null);
+  check('keys_get: a name nobody uses gets the same null', got(gb, 'nobody-here').list === null);
+  check('keys_get: you get your own', got(ga, 'alice').list?.ik === ikA.pub);
+  G.sy(ga, { t: 'pair_create', chat: 'web' });
+  const gcode = last(ga, 'pair_code').code;
+  check('keys_get: the holder of an open invite code gets the inviter\'s keys', got(gb, 'alice', gcode).list?.ik === ikA.pub);
+  check('...but not someone else\'s keys with it', got(gb, 'carol', gcode).list === null);
+  G.sy(gb, { t: 'pair_accept', code: gcode, chat: 'api' });
+  check('keys_get: the inviter gets the joiner\'s keys while the request is pending', got(ga, 'bob').list?.ik === ikB.pub);
+  check('...and the joiner still gets the inviter\'s', got(gb, 'alice').list?.ik === ikA.pub);
+  check('...a third person gets nothing', got(gc, 'alice').list === null && got(gc, 'bob').list === null);
+  G.sy(ga, { t: 'pair_decision', code: gcode, ok: true });
+  check('keys_get: linked peers get each other\'s', got(ga, 'bob').list?.ik === ikB.pub && got(gb, 'alice').list?.ik === ikA.pub);
+  check('...still nothing for carol, who shares no link', got(gc, 'alice').list === null);
+  G.sy(ga, { t: 'block', user: 'bob' });
+  check('keys_get: after a block you get nothing', got(gb, 'alice').list === null);
+
+  // members carry keyId
+  const H = mk();
+  const ha = H.hi('alice', 'ta'), hb = H.hi('bob', 'tb');
+  H.sy(ha, { t: 'pair_create', chat: 'web' }); const hc = last(ha, 'pair_code').code;
+  H.sy(hb, { t: 'pair_accept', code: hc, chat: 'api' }); H.sy(ha, { t: 'pair_decision', code: hc, ok: true });
+  const kid = keyId(dkB.pub);
+  const sa2 = H.hi('alice', 'ta', 'web', { keyId: keyId(dkA.pub) });
+  const sb2 = H.hi('bob', 'tb', 'api', { keyId: kid });
+  check('members carry keyId', last(sa2, 'members')?.members[0].keyId === kid && last(sb2, 'welcome').members[0].keyId === keyId(dkA.pub));
+  sb2.close(1000, 'x'); H.c2.onClose(sb2);
+  const sb3 = H.hi('bob', 'tb', 'api', { keyId: 'not a key id' });
+  check('a malformed keyId is ignored, not trusted', sb3.meta.keyId === null && last(sa2, 'members')?.members[0].keyId === null);
+}
+
+// ---- T14: encrypted frames at the relay ----
+{
+  const mkw = (env = {}) => {
+    const k = new MemKV({ users: { alice: sha('ta'), bob: sha('tb') } });
+    const c2 = new RelayCore({ kv: k, config: configFromEnv({ IP_CONN_MAX: '1000', ...env }), now: () => clock });
+    const hi = (u, tok, chat, extra = {}) => { const c = new FakeConn(); c2.openConn(c, { ip: '4.4.4.4' }); c2.onMessage(c, JSON.stringify({ t: 'hello', v: 5, user: u, token: tok, ...(chat ? { chat } : {}), ...extra })); return c; };
+    const sy = (c, o) => c2.onMessage(c, JSON.stringify(o));
+    const a = hi('alice', 'ta'), b = hi('bob', 'tb');
+    sy(a, { t: 'pair_create', chat: 'web' }); const code = last(a, 'pair_code').code;
+    sy(b, { t: 'pair_accept', code, chat: 'api' }); sy(a, { t: 'pair_decision', code, ok: true });
+    return { c2, k, hi, sy };
+  };
+  const b64 = (n) => crypto.randomBytes(n).toString('base64url');
+  const W = mkw();
+  const sa = W.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA' }), sb = W.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB' });
+  const enc = (o = {}) => ({ t: 'msg', id: 'e1', toKey: 'BBBBBBBBBBBBBBBB', contextId: 'e1', sentAt: clock, enc: b64(32), ct: b64(300), ...o });
+  const f = enc(); W.sy(sa, f);
+  const got = last(sb, 'msg');
+  check('encrypted msg is forwarded with fromKey, toKey, sentAt, enc, ct and no parts', got?.fromKey === 'AAAAAAAAAAAAAAAA' && got.toKey === 'BBBBBBBBBBBBBBBB' && got.enc === f.enc && got.ct === f.ct && got.sentAt === f.sentAt && !got.parts && last(sa, 'ack')?.delivered === true);
+  const ev = W.k.audit.filter(e => e.ev === 'msg').pop();
+  check('audit has metadata only for an encrypted message', ev.encrypted === true && ev.bytes === f.ct.length && !('ct' in ev) && !('enc' in ev) && !('text' in ev));
+  W.sy(sa, enc({ id: 'e2', toKey: 'CCCCCCCCCCCCCCCC' }));
+  const nk = last(sa, 'ack');
+  check('toKey that is not the online device -> device_changed with the fresh members', nk.delivered === false && nk.reason === 'device_changed' && nk.members?.[0]?.keyId === 'BBBBBBBBBBBBBBBB');
+  for (const [name, o] of [['short enc', { enc: b64(16) }], ['non-b64u ct', { ct: 'not base64 !!' }], ['empty ct', { ct: '' }], ['oversized ct', { ct: b64(8000 * 3 + 4096) }], ['bad toKey', { toKey: 'x' }], ['non-integer sentAt', { sentAt: 'now' }]]) {
+    W.sy(sa, enc({ id: 'x-' + name, ...o }));
+    check(`bad envelope (${name}) -> nack bad_message`, last(sa, 'ack')?.reason === 'bad_message');
+  }
+  const E = mkw({ REQUIRE_E2E: '1' });
+  const ea = E.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA' }), eb = E.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB' });
+  E.sy(ea, { t: 'msg', id: 'p1', parts: [{ kind: 'text', text: 'plain' }] });
+  check('REQUIRE_E2E refuses plaintext with encryption_required, and delivers nothing', last(ea, 'ack')?.reason === 'encryption_required' && !last(eb, 'msg'));
+  E.sy(ea, enc({ id: 'p2' }));
+  check('REQUIRE_E2E still routes encrypted messages', last(ea, 'ack')?.delivered === true && !!last(eb, 'msg'));
+  const info = JSON.parse((await E.c2.handleHttp({ method: 'GET', path: '/v1/info', body: '', ip: '' })).body);
+  check('/v1/info reports requireE2E true when set', info.requireE2E === true);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

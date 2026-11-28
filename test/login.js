@@ -10,7 +10,10 @@ import WebSocket from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startFakeGitHub } from './fake-github.js';
-import { loadConfig } from '../bridge/config.js';
+import { loadConfig, keysFile, loadSecret } from '../bridge/config.js';
+import { admin } from '../bridge/net.js';
+import { fetchDeviceList } from '../bridge/keys-local.js';
+import { verifyDeviceList, keyId, deviceFromPriv, identityFromPriv } from '../bridge/crypto/keys.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bridge/cli.js');
@@ -58,15 +61,37 @@ const cfgA = loadConfig(home('alice'));
 check('config has auth:github and an sst_ token', cfgA.auth === 'github' && cfgA.token.startsWith('sst_'));
 check('config keeps working with tokenStore file', JSON.parse(fs.readFileSync(path.join(home('alice'), 'config.json'), 'utf8')).tokenStore === 'file');
 const lb = await login('bob', 2, 'Bob'); const lc = await login('carol', 3, 'Carol');
+
+// T12: the first login makes the keys and publishes the signed device list
+{
+  check('first login says it made the keys', /encryption keys/.test(la.out), la.out);
+  const kf = keysFile(home('alice'));
+  const mode = fs.statSync(kf).mode & 0o777;
+  const raw = fs.readFileSync(kf, 'utf8');
+  check('with the keychain off, keys are in keys.json with mode 0600', process.platform === 'win32' || mode === 0o600, mode.toString(8));
+  check('the private keys are not in config.json', !/identityKey|deviceKey/.test(fs.readFileSync(path.join(home('alice'), 'config.json'), 'utf8')));
+  const ikPriv = loadSecret(cfgA, 'identityKey', home('alice')), dkPriv = loadSecret(cfgA, 'deviceKey', home('alice'));
+  check('both keys can be read back', !!ikPriv && !!dkPriv && ikPriv.length === 43 && dkPriv.length === 43 && raw.includes(ikPriv));
+  const ws = await admin(cfgA);
+  const pub = await fetchDeviceList(ws, 'alice');
+  ws.close();
+  const ik = identityFromPriv(ikPriv), dk = deviceFromPriv(dkPriv);
+  check('the published list verifies, is version 1 and holds this device\'s key', !!pub && verifyDeviceList(pub.list, pub.sig, 'alice', null).ok && pub.list.version === 1 && pub.list.ik === ik.pub && pub.list.devices.length === 1 && pub.list.devices[0].keyId === keyId(dk.pub) && pub.list.devices[0].relayDeviceId === cfgA.deviceId);
+  const again = run('alice', TMP, 'requests');
+  const ws2 = await admin(cfgA); const pub2 = await fetchDeviceList(ws2, 'alice'); ws2.close();
+  check('a later command keeps the same keys and list (nothing re-published)', again.code === 0 && pub2.list.version === 1 && loadSecret(cfgA, 'deviceKey', home('alice')) === dkPriv, again.out);
+  const out = run('alice', TMP, 'doctor');
+  check('doctor reports this device\'s key is in the signed list', /encryption key is in your signed list/.test(out.out), out.out);
+}
 check('bob and carol log in', /Logged in as bob/.test(lb.out) && /Logged in as carol/.test(lc.out));
 check('devices works while logged in', run('alice', TMP, 'devices').code === 0);
 
 // 4-7. link + join
 const pA = proj('A'), pB = proj('B'), pC = proj('C'), pD = proj('D');
 const linkA = start('alice', pA, 'link', 'web', '--yes');
-const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const url = (await waitFor(() => linkA.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 check('link prints a join url', !!url, linkA.out());
-const code = url?.split('/j/')[1];
+const code = url?.split('/j/')[1].split('#')[0];
 const page = await fetch(url);
 const pageText = await page.text();
 check('join page: 200, names inviter, shows the command', page.status === 200 && pageText.includes('@alice') && pageText.includes('slopstream join'));
@@ -96,9 +121,9 @@ await BA.client.close(); await BB.client.close();
 
 // 9. later approval
 const linkLater = start('bob', pC, 'link', 'later', '--yes');
-const url2 = (await waitFor(() => linkLater.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const url2 = (await waitFor(() => linkLater.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 linkLater.p.kill('SIGKILL'); // closes the terminal
-const code2 = url2?.split('/j/')[1];
+const code2 = url2?.split('/j/')[1].split('#')[0];
 const joinC = start('carol', pD, 'join', url2, 'carolchat', '--yes');
 await waitFor(() => /Waiting for @bob/.test(joinC.out()));
 const rq = await waitFor(() => { const r = run('bob', pC, 'requests'); return /carol/.test(r.out) ? r : null; }, 8000);
@@ -114,11 +139,11 @@ check('GET /j/<code> of a used invite is 404', (await fetch(url2)).status === 40
 
 // 10b. directed invite: link @bob
 const linkDir = start('alice', proj('F'), 'link', '@bob', 'dirchat', '--yes');
-const urlDir = (await waitFor(() => linkDir.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
+const urlDir = (await waitFor(() => linkDir.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
 check('link @bob prints a url and says only bob can use it', !!urlDir && /only @bob can use it/.test(linkDir.out()) && /slopstream requests/.test(linkDir.out()), linkDir.out());
 check('the join page says it is for bob', /This invite is for @bob/.test(await (await fetch(urlDir)).text()));
 const rqBob = run('bob', TMP, 'requests');
-check('bob sees it under "Invites for you"', /Invites for you/.test(rqBob.out) && rqBob.out.includes(urlDir.split('/j/')[1]) && /→ slopstream join/.test(rqBob.out), rqBob.out);
+check('bob sees it under "Invites for you"', /Invites for you/.test(rqBob.out) && rqBob.out.includes(urlDir.split('/j/')[1].split('#')[0]) && /→ slopstream join/.test(rqBob.out), rqBob.out);
 const joinCarolDir = run('carol', proj('G'), 'join', urlDir, 'x', '--yes');
 check('carol cannot join an invite made for bob', joinCarolDir.code === 1 && /someone else/.test(joinCarolDir.out) && /→/.test(joinCarolDir.out), joinCarolDir.out);
 const joinBobDir = start('bob', proj('H'), 'join', urlDir, 'dirjoin', '--yes');
@@ -127,8 +152,8 @@ check('bob joins with it and both print Linked!', cd1 === 0 && cd2 === 0 && /Lin
 
 // 10c. deny withdraws an invite nobody used
 const linkWd = start('alice', proj('I'), 'link', 'wd', '--yes', '--no-init');
-const urlWd = (await waitFor(() => linkWd.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}/)))?.[0];
-const wd = run('alice', TMP, 'deny', urlWd.split('/j/')[1]);
+const urlWd = (await waitFor(() => linkWd.out().match(/https?:\/\/\S+\/j\/[a-z2-9]{5}-[a-z2-9]{5}(#\S+)?/)))?.[0];
+const wd = run('alice', TMP, 'deny', urlWd.split('/j/')[1].split('#')[0]);
 check('deny withdraws an invite nobody used', /Withdrew invite/.test(wd.out) && (await fetch(urlWd)).status === 404, wd.out);
 linkWd.p.kill('SIGKILL');
 
