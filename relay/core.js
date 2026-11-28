@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { invitePage, gonePage, landingPage, confirmPage, messagePage } from './html.js';
 // The relay verifies signed device lists with the same code the clients use (one definition of the format).
 import { verifyDeviceList } from '../bridge/crypto/keys.js';
+import { isB64u } from '../bridge/crypto/b64u.js';
 
 export const PROTOCOL = 5;
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // no i, l, o, 0, 1: hard to misread
@@ -84,6 +85,7 @@ export function configFromEnv(env) {
     minClientVersion: str(env.MIN_CLIENT_VERSION, ''),
     statsToken: str(env.STATS_TOKEN, ''),
     githubClientSecret: str(env.GITHUB_CLIENT_SECRET, ''),
+    requireE2E: ['1', 'true', 'on'].includes(str(env.REQUIRE_E2E, '').toLowerCase()), // refuse plaintext messages (the operator turns this on once most people are on 0.5)
     confirmLinks: str(env.CONFIRM_LINKS, 'auto'), // auto: on when GitHub login is fully configured; on: required; off: never
     confirmTtlMs: num(env.CONFIRM_TTL_MS, 10 * 60 * 1000),
   };
@@ -234,7 +236,7 @@ export class RelayCore {
     if (method === 'GET' && path === '/healthz') return json(200, { ok: true, protocol: PROTOCOL });
     if (method === 'GET' && path === '/v1/info') {
       const c = this.config;
-      return json(200, { protocol: PROTOCOL, github: !!c.githubClientId, confirmLinks: this.confirmEnabled(), requireE2E: false, publicUrl: c.publicUrl, minClientVersion: c.minClientVersion, maxGroupSize: c.maxGroupSize, inviteTtlSec: c.inviteTtlMs / 1000 });
+      return json(200, { protocol: PROTOCOL, github: !!c.githubClientId, confirmLinks: this.confirmEnabled(), requireE2E: c.requireE2E, publicUrl: c.publicUrl, minClientVersion: c.minClientVersion, maxGroupSize: c.maxGroupSize, inviteTtlSec: c.inviteTtlMs / 1000 });
     }
     if (method === 'GET' && path.startsWith('/v1/invite/')) {
       const inv = this.getInvite(decodeURIComponent(path.slice('/v1/invite/'.length)));
@@ -1134,9 +1136,19 @@ export class RelayCore {
     const link = this.findLink(user, chat);
     const nack = (reason) => conn.send({ t: 'ack', id: m.id, delivered: false, reason });
     if (!link) return nack('not_linked');
-    const text = m.parts && m.parts[0] && m.parts[0].kind === 'text' ? String(m.parts[0].text) : '';
-    if (!text) return nack('empty_or_non_text');
-    if (text.length > this.config.maxText) return nack(`too_long (max ${this.config.maxText} chars)`);
+    // An encrypted message carries `enc` and `ct` instead of `parts`. The relay can't read it, so it only checks the envelope.
+    const encrypted = m.enc !== undefined || m.ct !== undefined;
+    let text = '';
+    if (encrypted) {
+      const maxCt = this.config.maxText * 4 + 4096;
+      if (!isB64u(m.enc, 32) || typeof m.ct !== 'string' || !m.ct || m.ct.length > maxCt || !/^[A-Za-z0-9_-]+$/.test(m.ct)
+        || !/^[A-Za-z0-9_-]{16}$/.test(String(m.toKey || '')) || !Number.isSafeInteger(m.sentAt) || typeof m.id !== 'string' || !m.id || m.id.length > 64) return nack('bad_message');
+    } else {
+      if (this.config.requireE2E) return nack('encryption_required');
+      text = m.parts && m.parts[0] && m.parts[0].kind === 'text' ? String(m.parts[0].text) : '';
+      if (!text) return nack('empty_or_non_text');
+      if (text.length > this.config.maxText) return nack(`too_long (max ${this.config.maxText} chars)`);
+    }
     if (!this.rateOk(link.id)) { this.audit({ ev: 'rate_limited', user, linkId: link.id }); return nack('rate_limited'); }
     if (!this.userRateOk(user)) { this.audit({ ev: 'rate_limited_user', user }); return nack('rate_limited_user'); }
 
@@ -1148,11 +1160,19 @@ export class RelayCore {
 
     const pw = this.connOf(target.user, target.chat);
     if (!pw) { this.bump('undelivered'); this.audit({ ev: 'undelivered_offline', from: user, to: target.user, linkId: link.id }); return nack('peer_offline'); }
-    const out = { t: 'msg', id: m.id, from: user, fromChat: chat, fromAgent: conn.meta.agent, contextId: String(m.contextId || m.id), parts: [{ kind: 'text', text }] };
-    const meta = validMeta(m.meta);
-    if (meta && pw.meta.v >= 4) out.meta = meta; // older bridges never see it
-    pw.send(out);
-    this.audit({ ev: 'msg', linkId: link.id, from: user, to: target.user, id: m.id, contextId: out.contextId, text, ...(meta ? { label: meta.label } : {}) });
+    if (encrypted) {
+      // Delivered only to the device key the sender encrypted for. If the peer's session now runs on another device, say so (and
+      // hand over the fresh member list), so the sender can look up the new key and try again.
+      if (pw.meta.v < 5 || pw.meta.keyId !== m.toKey) return conn.send({ t: 'ack', id: m.id, delivered: false, reason: 'device_changed', members: this.otherMembers(link, user, chat) });
+      pw.send({ t: 'msg', id: m.id, from: user, fromChat: chat, fromKey: conn.meta.keyId, fromAgent: conn.meta.agent, contextId: String(m.contextId || m.id), sentAt: m.sentAt, toKey: m.toKey, enc: m.enc, ct: m.ct });
+      this.audit({ ev: 'msg', linkId: link.id, from: user, to: target.user, id: m.id, encrypted: true, bytes: m.ct.length });
+    } else {
+      const out = { t: 'msg', id: m.id, from: user, fromChat: chat, fromAgent: conn.meta.agent, contextId: String(m.contextId || m.id), parts: [{ kind: 'text', text }] };
+      const meta = validMeta(m.meta);
+      if (meta && pw.meta.v >= 4) out.meta = meta; // older bridges never see it
+      pw.send(out);
+      this.audit({ ev: 'msg', linkId: link.id, from: user, to: target.user, id: m.id, contextId: out.contextId, text, ...(meta ? { label: meta.label } : {}) });
+    }
     conn.send({ t: 'ack', id: m.id, delivered: true, to: target.user });
     this.bump('msgs'); this.markActive(link.id);
     // Activation: a GitHub account's first delivered message, sent within 24 h of signing up.

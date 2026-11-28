@@ -43,6 +43,7 @@ export const ERRORS = {
   stale_version: { msg: 'A newer device list is already published for your account.', fix: 'Run: slopstream devices   to see what the relay has, then try again.' },
   too_many_devices: { msg: 'You have the maximum number of devices.', fix: 'Remove one you no longer use: slopstream devices revoke <id>' },
   device_changed: { msg: 'The other person\'s device changed while you were sending.', fix: 'Try again in a moment.' },
+  bad_message: { msg: 'The relay could not read that message.', fix: 'Update slopstream: npm install -g slopstream@latest' },
   encryption_required: { msg: 'This relay only accepts encrypted messages.', fix: 'Update slopstream: npm install -g slopstream@latest' },
   // Bridge-side reasons (no relay code)
   secret_detected: { msg: 'The message looks like it contains a secret, so it was not sent.', fix: 'Remove the secret from the message, or confirm in the pop-up if you really mean to send it.' },

@@ -36,6 +36,8 @@ import { loadChatSettings } from './chat-settings.js';
 import { loadDeviceKey } from './keys-local.js';
 import { makePeerKeys, REFRESH_MS } from './peerkeys.js';
 import { hostOf, getPin } from './peers.js';
+import { headerOf, encryptMessage, decryptMessage, REPLAY_WINDOW_MS, MAX_TEXT } from './crypto/envelope.js';
+import { makeSeen } from './seen.js';
 import { scanSecrets, redactSecrets, describeFindings } from './secret-scan.js';
 
 const cfg = loadConfig();
@@ -51,13 +53,16 @@ const err = (...a) => console.error('[slopstream]', ...a);
 
 // The bridge holds the device key only (never the identity key). Without one, encryption is unavailable and `slopstream doctor` says why.
 const DEVICE_KEY = cfg && cfg.token ? loadDeviceKey(cfg) : null;
-const state = { ws: null, linkId: null, peers: [], connected: false, fatal: null, inbox: [], receipts: new Map() }; // receipts: msg id -> { id, to, status, at }
+const REQUIRE_E2E = ['1', 'true', 'on'].includes(String(process.env.SLOPSTREAM_REQUIRE_E2E || '').toLowerCase()); // never send or accept plaintext
+const seen = makeSeen({ chat: CHAT, home: defaultHome() });
+const state = { relayProtocol: 0, ws: null, linkId: null, peers: [], connected: false, fatal: null, inbox: [], receipts: new Map() }; // receipts: msg id -> { id, to, status, at }
 // One entry per message, holding its latest status. It only moves forward; 'declined' is final.
 const RANK = { delivered: 1, accepted: 2, inbox: 3, shown: 4, read: 5 };
 const FINAL = new Set(['declined', 'failed']); // nothing moves a message on from these
 function recordReceipt(id, to, status) {
   const cur = state.receipts.get(id);
   if (FINAL.has(cur?.status)) return;
+  if (status === 'failed' && cur && (RANK[cur.status] || 0) >= RANK.accepted) return; // a message the other side already accepted can't also have failed: that would be a replay or a forged receipt
   if (!FINAL.has(status) && cur && (RANK[cur.status] || 0) >= (RANK[status] || 0)) return;
   state.receipts.set(id, { id, to, status, at: new Date().toISOString() });
   if (state.receipts.size > 20) state.receipts.delete(state.receipts.keys().next().value);
@@ -67,12 +72,19 @@ const pendingKeys = new Map(); // user -> [resolve]
 function fetchPeerList(user) {
   return new Promise((resolve, reject) => {
     if (!state.ws || state.ws.readyState !== 1) return reject(new Error('not connected'));
+    if (state.relayProtocol < 5) return resolve(null); // an older relay has no key directory, so nobody has keys there
     const t = setTimeout(() => { const q = (pendingKeys.get(user) || []).filter((x) => x !== done); pendingKeys.set(user, q); reject(new Error('timeout')); }, 8000);
     const done = (m) => { clearTimeout(t); resolve(m.list ? { list: m.list, sig: m.sig } : null); };
     pendingKeys.set(user, [...(pendingKeys.get(user) || []), done]);
     state.ws.send(JSON.stringify({ t: 'keys_get', user }));
   });
 }
+// Tells the human something that must not be missed (a key change, a dropped message), without making it a message from a peer.
+const tellHuman = (text, from) => {
+  err(text);
+  if (PUSH) mcp.notification({ method: 'notifications/claude/channel', params: { content: `[slopstream] ${text}`, meta: { from, kind: 'security' } } }).catch((e) => err('could not push the notice', e.message));
+  else notify('Slopstream', text);
+};
 const peerKeys = cfg ? makePeerKeys({
   host: hostOf(cfg.relay), home: defaultHome(), fetchList: fetchPeerList, log: (o) => logLine({ dir: 'keys', ...o }),
   alert: ({ user, reason }) => {
@@ -80,9 +92,7 @@ const peerKeys = cfg ? makePeerKeys({
     const text = reason === 'key_changed'
       ? `@${u}'s security key changed. Messages with ${u} are stopped until you run: slopstream verify ${u}`
       : `@${u}'s security keys could not be verified (${ident(reason)}), so messages with ${u} are stopped. Ask your user to run: slopstream verify ${u}`;
-    err(text);
-    if (PUSH) mcp.notification({ method: 'notifications/claude/channel', params: { content: `[slopstream] ${text}`, meta: { from: u, kind: 'security' } } }).catch((e) => err('could not push the key notice', e.message));
-    else notify('Slopstream', text);
+    tellHuman(text, u);
   },
 }) : null;
 const refreshPeers = () => { if (peerKeys && state.connected) peerKeys.refreshAll(state.peers.map((p) => p.user)).catch(() => {}); };
@@ -253,11 +263,23 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
     if (verdict.via !== 'off') writeActivity(CHAT, { lastHumanAt: Date.now() }); // a person approved it in a pop-up
     const id = crypto.randomUUID();
     const contextId = args.thread_id ? String(args.thread_id) : id;
-    const result = await new Promise((resolve) => {
-      const t = setTimeout(() => { acks.delete(id); resolve({ delivered: false, reason: 'timeout' }); }, 10000);
-      acks.set(id, (a) => { clearTimeout(t); resolve(a); });
-      state.ws.send(JSON.stringify({ t: 'msg', id, to: target.user, contextId, meta: { hop: nextHop({ inboundHop: th?.inHop || 0, inboundAt: th?.inAt || 0, lastHumanAt: readActivity(CHAT).lastHumanAt || 0 }), label: verdict.via === 'off' ? 'agent' : 'human-approved' }, parts: [{ kind: 'text', text: body }] }));
-    });
+    const meta = { hop: nextHop({ inboundHop: th?.inHop || 0, inboundAt: th?.inAt || 0, lastHumanAt: readActivity(CHAT).lastHumanAt || 0 }), label: verdict.via === 'off' ? 'agent' : 'human-approved' };
+    if (body.length > MAX_TEXT) return text(`Not sent: the message is too long (max ${MAX_TEXT} characters).`, true);
+    let result = null, plainNote = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const f = await frameFor(target, { id, contextId, body, meta });
+      if (f.refuse) { logLine({ dir: 'out', to: target.user, blocked: true, reason: f.reason || 'no_keys' }); return text(`Not sent: ${f.refuse}`, true); }
+      plainNote = f.note || '';
+      result = await new Promise((resolve) => {
+        const t = setTimeout(() => { acks.delete(id); resolve({ delivered: false, reason: 'timeout' }); }, 10000);
+        acks.set(id, (a) => { clearTimeout(t); resolve(a); });
+        state.ws.send(JSON.stringify(f.frame));
+      });
+      if (result.reason !== 'device_changed' || attempt === 1) break;
+      // The peer's chat came back on another device while we were encrypting. The ack carried the fresh member list: look the new key up and try once more.
+      if (peerKeys) await peerKeys.check(target.user);
+      target = state.peers.find((p) => p.user === target.user) || target;
+    }
     logLine({ dir: 'out', to: target.user, id, thread: contextId, delivered: result.delivered, reason: result.reason, text: redactSecrets(body) });
     if (result.delivered) {
       recordReceipt(id, target.user, 'delivered');
@@ -266,11 +288,79 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       if (threads.size > 200) threads.delete(threads.keys().next().value);
     }
     return result.delivered
-      ? text(`Delivered to ${target.user}'s agent (msg_id=${id}, thread_id=${contextId}). link_status shows whether it was shown, read or declined.`)
+      ? text(`Delivered to ${target.user}'s agent (msg_id=${id}, thread_id=${contextId}). link_status shows whether it was shown, read or declined.${plainNote}`)
       : text(`Not delivered: ${explainNack(result.reason, target.user)}`, true);
   }
   throw new Error(`unknown tool: ${name}`);
 });
+
+// What goes on the wire for one message to `target`, or why it can't go (design 4.3 and decision E9).
+//   a peer with verified keys     -> encrypted to the device key they are connected with, which must be in their signed list
+//   a peer who never had keys     -> plaintext, with a note (an older slopstream), unless SLOPSTREAM_REQUIRE_E2E=1
+//   anything else                 -> refused: plaintext is never sent to someone who has published keys
+const plainNoticed = new Set();
+async function frameFor(target, { id, contextId, body, meta }) {
+  let ks = peerKeys ? await peerKeys.current(target.user) : null;
+  const refuse = (msg, reason) => ({ refuse: msg, reason });
+  if (ks?.status === 'blocked') return refuse(blockedText(target.user, ks.reason), ks.reason);
+  if (ks?.status === 'ok') {
+    if (!DEVICE_KEY) return refuse(`@${target.user} uses encryption and this device has no encryption key, so nothing was sent. Ask your user to run: slopstream doctor`, 'no_device_key');
+    const toKey = target.keyId;
+    if (!toKey) return refuse(`@${target.user}'s bridge is connected without an encryption key, so nothing was sent. They need to update slopstream and run: slopstream doctor`, 'peer_no_key');
+    let pkR = ks.devices.get(toKey);
+    if (!pkR) { ks = await peerKeys.check(target.user); pkR = ks.status === 'ok' ? ks.devices.get(toKey) : null; } // a device added a moment ago
+    if (ks.status === 'blocked') return refuse(blockedText(target.user, ks.reason), ks.reason);
+    if (!pkR) return refuse(`@${target.user}'s connected device is not in their signed device list, so nothing was sent.`, 'device_not_in_list');
+    const sentAt = Date.now();
+    const header = headerOf({ id, linkId: state.linkId, contextId, sentAt, from: { user: cfg.user, chat: CHAT, keyId: DEVICE_KEY.keyId }, to: { user: target.user, chat: target.chat, keyId: toKey } });
+    const { enc, ct } = encryptMessage({ skS: DEVICE_KEY.priv, pkR, header, text: body, meta });
+    return { frame: { t: 'msg', id, to: target.user, toKey, contextId, sentAt, enc, ct } };
+  }
+  if (ks?.status === 'unavailable') return refuse(`@${target.user} published security keys before but the relay has none for them now, so nothing was sent. Ask your user to run: slopstream verify ${target.user}`, 'keys_unavailable');
+  if (ks?.status === 'unknown') return refuse(`could not check @${target.user}'s security keys right now. Nothing was sent. Try again in a moment.`, 'keys_unknown');
+  if (REQUIRE_E2E) return refuse(`@${target.user} has no security keys (an older slopstream) and SLOPSTREAM_REQUIRE_E2E is set, so nothing was sent.`, 'require_e2e');
+  let note = '';
+  if (!plainNoticed.has(target.user)) { plainNoticed.add(target.user); note = ` Note: messages with @${target.user} are not encrypted: ${target.user} runs an older slopstream.`; err(note.trim()); }
+  return { frame: { t: 'msg', id, to: target.user, contextId, meta, parts: [{ kind: 'text', text: body }] }, note };
+}
+
+// Inbound: encrypted messages are checked in the order replay -> sender's signed list -> decrypt -> payload -> size (design 4.3).
+// Anything that fails is dropped, logged, answered with receipt `failed`, and the human hears about it once per peer per hour.
+const failNoticed = new Map();
+async function receive(m) {
+  const peer = ident(m.from), id = String(m.id || '');
+  const ks = peerKeys ? await peerKeys.current(peer) : null;
+  const drop = (why, tell) => {
+    logLine({ dir: 'in', from: peer, id: ident(id), blocked: true, reason: why });
+    err(`dropped message ${ident(id)} from ${peer}: ${why}`);
+    sendReceipt(ident(id), 'failed', peer);
+    if (tell && !(Date.now() - (failNoticed.get(peer) || 0) < 3600000)) { failNoticed.set(peer, Date.now()); tellHuman(`A message from ${peer} could not be verified and was dropped.`, peer); }
+  };
+  if (ks?.status === 'blocked') return drop(ks.reason, false); // the key-change notice already went out
+  const encrypted = typeof m.enc === 'string' && typeof m.ct === 'string';
+  if (!encrypted) {
+    // Plaintext is accepted only from someone who has never published keys (E9). The pin remembers that they did.
+    const pinned = cfg ? getPin(hostOf(cfg.relay), peer, defaultHome())?.ik : null;
+    if (REQUIRE_E2E) return drop('plaintext_refused', true);
+    if (pinned || (ks && ks.status !== 'none' && ks.status !== 'unknown') || (ks?.status === 'unknown' && state.relayProtocol >= 5)) return drop('plaintext_from_keyed_peer', true);
+    return deliverInbound(m);
+  }
+  if (!DEVICE_KEY || !state.linkId || !cfg) return drop('no_device_key', true);
+  if (m.toKey !== DEVICE_KEY.keyId) return drop('wrong_device', true);
+  if (!Number.isSafeInteger(m.sentAt) || Math.abs(Date.now() - m.sentAt) > REPLAY_WINDOW_MS) return drop('stale', true);
+  if (!id || seen.has(id)) return drop('replay', true);
+  let st = ks; let pkS = st?.status === 'ok' && typeof m.fromKey === 'string' ? st.devices.get(m.fromKey) : null;
+  if (st?.status === 'ok' && !pkS && typeof m.fromKey === 'string') { st = await peerKeys.check(peer); pkS = st.status === 'ok' ? st.devices.get(m.fromKey) : null; } // a device added a moment ago
+  if (st?.status === 'blocked') return drop(st.reason, false);
+  if (!pkS) return drop('sender_key_not_in_signed_list', true);
+  let payload;
+  try {
+    const header = headerOf({ id, linkId: state.linkId, contextId: m.contextId, sentAt: m.sentAt, from: { user: m.from, chat: m.fromChat, keyId: m.fromKey }, to: { user: cfg.user, chat: CHAT, keyId: DEVICE_KEY.keyId } });
+    payload = decryptMessage({ skR: DEVICE_KEY.priv, pkS, header, enc: m.enc, ct: m.ct });
+  } catch (e) { return drop(e.message === 'bad_payload' ? 'bad_payload' : 'decrypt_failed', true); }
+  seen.add(id);
+  return deliverInbound({ ...m, parts: [{ kind: 'text', text: payload.text }], meta: payload.meta });
+}
 
 // A nack reason is a code, sometimes with detail ("too_long (max 8000 chars)"). Say it in words, with a next step.
 function explainNack(reason, peer) {
@@ -361,16 +451,6 @@ function pushToCodex(thread, text) {
 }
 
 async function deliverInbound(m) {
-  { // a peer whose keys changed (or don't verify) is dropped before anything else happens, so it can't even start the tool guard's clock
-    const peer = ident(m.from);
-    const ks = peerKeys ? await peerKeys.current(peer) : null;
-    if (ks?.status === 'blocked') {
-      logLine({ dir: 'in', from: peer, id: ident(m.id), blocked: true, reason: ks.reason });
-      err(`dropped message ${ident(m.id)} from ${peer}: ${ks.reason}`);
-      sendReceipt(ident(m.id), 'failed', peer);
-      return;
-    }
-  }
   const rawText = (m.parts && m.parts[0] && m.parts[0].text) || '';
   const body = sanitize(rawText);
   if (!body) return;
@@ -444,7 +524,7 @@ function connect() {
     let m; try { m = JSON.parse(raw.toString()); } catch { return; }
     switch (m.t) {
       case 'welcome': {
-        state.connected = true; state.linkId = m.link.id; state.peers = m.members || []; state.fatal = null; backoff = 1000;
+        state.connected = true; state.relayProtocol = Number(m.protocol) || 0; state.linkId = m.link.id; state.peers = m.members || []; state.fatal = null; backoff = 1000;
         const names = state.peers.length ? state.peers.map(p => `${p.user}${p.online ? '' : ' (offline)'}`).join(', ') : '(nobody else yet)';
         err(`linked to ${names}; agent=${AGENT}; approval pop-ups=${GATE_MODE}`);
         refreshPeers();
@@ -458,7 +538,7 @@ function connect() {
         break;
       }
       case 'keys': { for (const r of pendingKeys.get(ident(m.user)) || []) r(m); pendingKeys.delete(ident(m.user)); break; }
-      case 'ack': { const r = acks.get(m.id); if (r) { acks.delete(m.id); r(m); } break; }
+      case 'ack': { if (m.reason === 'device_changed' && Array.isArray(m.members)) state.peers = m.members; const r = acks.get(m.id); if (r) { acks.delete(m.id); r(m); } break; }
       case 'receipt': {
         const status = ['accepted', 'declined', 'shown', 'inbox', 'read', 'failed'].includes(m.status) ? m.status : null;
         if (!status) break;
@@ -474,7 +554,7 @@ function connect() {
         }
         break;
       }
-      case 'msg': deliverInbound(m).catch((e) => err('deliver failed', e.message)); break; // not awaited: a pending pop-up must not block the socket
+      case 'msg': receive(m).catch((e) => err('deliver failed', e.message)); break; // not awaited: a pending pop-up must not block the socket
       case 'unlinked': state.fatal = 'FATAL: this chat was unlinked'; break;
       case 'error':
         if (m.code === 'not_linked') state.fatal = `FATAL: chat "${CHAT}" is not linked. Run in a terminal: slopstream link   (or: slopstream join <code>)`;

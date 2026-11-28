@@ -795,5 +795,43 @@ function world(env = {}, kv2 = newKv()) {
   check('a malformed keyId is ignored, not trusted', sb3.meta.keyId === null && last(sa2, 'members')?.members[0].keyId === null);
 }
 
+// ---- T14: encrypted frames at the relay ----
+{
+  const mkw = (env = {}) => {
+    const k = new MemKV({ users: { alice: sha('ta'), bob: sha('tb') } });
+    const c2 = new RelayCore({ kv: k, config: configFromEnv({ IP_CONN_MAX: '1000', ...env }), now: () => clock });
+    const hi = (u, tok, chat, extra = {}) => { const c = new FakeConn(); c2.openConn(c, { ip: '4.4.4.4' }); c2.onMessage(c, JSON.stringify({ t: 'hello', v: 5, user: u, token: tok, ...(chat ? { chat } : {}), ...extra })); return c; };
+    const sy = (c, o) => c2.onMessage(c, JSON.stringify(o));
+    const a = hi('alice', 'ta'), b = hi('bob', 'tb');
+    sy(a, { t: 'pair_create', chat: 'web' }); const code = last(a, 'pair_code').code;
+    sy(b, { t: 'pair_accept', code, chat: 'api' }); sy(a, { t: 'pair_decision', code, ok: true });
+    return { c2, k, hi, sy };
+  };
+  const b64 = (n) => crypto.randomBytes(n).toString('base64url');
+  const W = mkw();
+  const sa = W.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA' }), sb = W.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB' });
+  const enc = (o = {}) => ({ t: 'msg', id: 'e1', toKey: 'BBBBBBBBBBBBBBBB', contextId: 'e1', sentAt: clock, enc: b64(32), ct: b64(300), ...o });
+  const f = enc(); W.sy(sa, f);
+  const got = last(sb, 'msg');
+  check('encrypted msg is forwarded with fromKey, toKey, sentAt, enc, ct and no parts', got?.fromKey === 'AAAAAAAAAAAAAAAA' && got.toKey === 'BBBBBBBBBBBBBBBB' && got.enc === f.enc && got.ct === f.ct && got.sentAt === f.sentAt && !got.parts && last(sa, 'ack')?.delivered === true);
+  const ev = W.k.audit.filter(e => e.ev === 'msg').pop();
+  check('audit has metadata only for an encrypted message', ev.encrypted === true && ev.bytes === f.ct.length && !('ct' in ev) && !('enc' in ev) && !('text' in ev));
+  W.sy(sa, enc({ id: 'e2', toKey: 'CCCCCCCCCCCCCCCC' }));
+  const nk = last(sa, 'ack');
+  check('toKey that is not the online device -> device_changed with the fresh members', nk.delivered === false && nk.reason === 'device_changed' && nk.members?.[0]?.keyId === 'BBBBBBBBBBBBBBBB');
+  for (const [name, o] of [['short enc', { enc: b64(16) }], ['non-b64u ct', { ct: 'not base64 !!' }], ['empty ct', { ct: '' }], ['oversized ct', { ct: b64(8000 * 3 + 4096) }], ['bad toKey', { toKey: 'x' }], ['non-integer sentAt', { sentAt: 'now' }]]) {
+    W.sy(sa, enc({ id: 'x-' + name, ...o }));
+    check(`bad envelope (${name}) -> nack bad_message`, last(sa, 'ack')?.reason === 'bad_message');
+  }
+  const E = mkw({ REQUIRE_E2E: '1' });
+  const ea = E.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA' }), eb = E.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB' });
+  E.sy(ea, { t: 'msg', id: 'p1', parts: [{ kind: 'text', text: 'plain' }] });
+  check('REQUIRE_E2E refuses plaintext with encryption_required, and delivers nothing', last(ea, 'ack')?.reason === 'encryption_required' && !last(eb, 'msg'));
+  E.sy(ea, enc({ id: 'p2' }));
+  check('REQUIRE_E2E still routes encrypted messages', last(ea, 'ack')?.delivered === true && !!last(eb, 'msg'));
+  const info = JSON.parse((await E.c2.handleHttp({ method: 'GET', path: '/v1/info', body: '', ip: '' })).body);
+  check('/v1/info reports requireE2E true when set', info.requireE2E === true);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

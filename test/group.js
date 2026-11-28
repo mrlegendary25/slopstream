@@ -10,6 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { admin, nextMsg, pairBoth, inviteAndAccept } from '../bridge/net.js';
 import { saveConfig } from '../bridge/config.js';
+import { provision } from './keys-helper.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'ss-group-'));
@@ -27,7 +28,7 @@ await waitFor(() => new Promise(res => relay.stdout.once('data', () => res(true)
 const addUser = (n) => execFileSync('node', [path.join(ROOT, 'relay/admin.js'), 'add-user', n], { env: { ...process.env, DATA_DIR: dataDir }, encoding: 'utf8' }).match(/token: (\S+)/)[1];
 const homeFor = (n) => path.join(TMP, 'home-' + n);
 const cfg = {};
-for (const n of ['himnish', 'aarush', 'maya', 'nandan']) { cfg[n] = { relay: RELAY, user: n, token: addUser(n) }; saveConfig(cfg[n], homeFor(n)); }
+for (const n of ['himnish', 'aarush', 'maya', 'nandan']) { cfg[n] = { relay: RELAY, user: n, token: addUser(n) }; saveConfig(cfg[n], homeFor(n)); await provision(cfg[n], homeFor(n)); } // with keys: every message in this file is encrypted
 
 async function unlinkChat(c, chat) {
   const ws = await admin(c);
@@ -62,6 +63,9 @@ const hStatus = await H.status(); const aStatus = await A.status(); const mStatu
 check('himnish sees aarush and maya, both online', hStatus.peers.length === 2 && hStatus.peers.every(p => p.online) && hStatus.peers.map(p => p.user).sort().join() === 'aarush,maya', JSON.stringify(hStatus.peers));
 check('aarush sees himnish and maya, both online', aStatus.peers.length === 2 && aStatus.peers.every(p => p.online), JSON.stringify(aStatus.peers));
 check('maya sees himnish and aarush, both online', mStatus.peers.length === 2 && mStatus.peers.every(p => p.online), JSON.stringify(mStatus.peers));
+
+const allEnc = await waitFor(async () => { for (const b of [H, A, M]) if (!(await b.status()).peers.every(p => p.encrypted)) return false; return true; });
+check('group of 3: every peer shows as encrypted, so each message below is encrypted to its one target', !!allEnc);
 
 // 2. sending without "to" when more than one peer is linked is refused with a clear reason
 let r = await H.call('send_message', { text: 'who gets this?' });

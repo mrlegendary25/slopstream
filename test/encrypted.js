@@ -2,6 +2,7 @@
 // T13 part: verified invites, safety numbers, pins, and blocking when a key changes.
 process.env.SLOPSTREAM_KEYCHAIN = 'off'; // tests must never touch the real keychain (children inherit this)
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,12 @@ import { loadConfig, loadSecret } from '../bridge/config.js';
 import { admin } from '../bridge/net.js';
 import { fetchDeviceList, publishDeviceList } from '../bridge/keys-local.js';
 import { getPin, hostOf } from '../bridge/peers.js';
-import { generateIdentity, signDeviceList, identityFromPriv, ikFingerprint, safetyNumber } from '../bridge/crypto/keys.js';
+import { generateIdentity, generateDevice, signDeviceList, identityFromPriv, deviceFromPriv, keyId, ikFingerprint, safetyNumber } from '../bridge/crypto/keys.js';
+import { headerOf, decryptMessage } from '../bridge/crypto/envelope.js';
+import { saveConfig } from '../bridge/config.js';
+import { pairBoth, inviteAndAccept } from '../bridge/net.js';
+import { provision } from './keys-helper.js';
+import { makeRelay, hostRelay, RawSession, frameFrom } from './evil-relay.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bridge/cli.js');
@@ -183,6 +189,128 @@ const s4 = await BA.call('send_message', { text: 'after verify' });
 check('after verify the next message goes through again', !s4.err && !!(await waitFor(() => BB.inbox[0])), s4.text);
 
 await BA.client.close(); await BB.client.close();
+
+// =====================================================================================================================
+// T14: encrypted messages. An in-process relay that records every frame it delivers (and can be made to lie, see T16).
+// =====================================================================================================================
+const R2_PORT = 18816, R2 = `ws://127.0.0.1:${R2_PORT}`;
+const R2W = makeRelay({ users: ['alice', 'bob', 'oldie'] });
+const R2H = await hostRelay(R2W.core, R2_PORT);
+const home2 = (n) => path.join(TMP, 'h2-' + n);
+const cfg2 = {};
+for (const n of ['alice', 'bob', 'oldie']) { cfg2[n] = { relay: R2, user: n, token: R2W.token(n) }; saveConfig(cfg2[n], home2(n)); }
+await provision(cfg2.alice, home2('alice')); await provision(cfg2.bob, home2('bob')); // oldie never gets keys: an old slopstream
+const link2 = await pairBoth(cfg2.alice, 'web', cfg2.bob, 'api');
+await inviteAndAccept(cfg2.alice, 'web', cfg2.oldie, 'old'); // oldie joins the same group of three
+const dev = (n) => deviceFromPriv(loadSecret(cfg2[n], 'deviceKey', home2(n)));
+const ik2of = (n) => identityFromPriv(loadSecret(cfg2[n], 'identityKey', home2(n)));
+async function bridge2(n, chat, extra = {}) {
+  const inbox = [];
+  const client = new Client({ name: 'test2-' + n, version: '0' }, { capabilities: {} });
+  client.fallbackNotificationHandler = async (m) => { if (m.method === 'notifications/claude/channel') inbox.push(m.params); };
+  await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(ROOT, 'bridge/server.js')], env: { ...process.env, SLOPSTREAM_HOME: home2(n), SLOPSTREAM_CHAT: chat, SLOPSTREAM_KEY_REFRESH_MS: '60000', ...extra }, stderr: process.env.SS_DEBUG ? 'inherit' : 'ignore' }));
+  const call = async (name, a = {}) => { const r = await client.callTool({ name, arguments: a }); return { err: !!r.isError, text: r.content[0].text }; };
+  return { client, inbox, call, status: async () => JSON.parse((await call('link_status')).text) };
+}
+let B2A = await bridge2('alice', 'web'), B2B = await bridge2('bob', 'api');
+// An old (0.4) bridge: plaintext only, v4 hello, no key. Driven by hand.
+const oldie = await new RawSession({ relay: R2, user: 'oldie', token: R2W.token('oldie'), chat: 'old', v: 4 }).open();
+await waitFor(async () => { const s = await B2A.status(); return s.peers.find(p => p.user === 'bob')?.encrypted && s.peers.find(p => p.user === 'oldie')?.online; });
+
+// ---- round trip; the relay sees only ciphertext ----
+const MARK = 'plaintext marker one for the relay grep';
+const r1 = await B2A.call('send_message', { text: MARK, to: 'bob' });
+const g1 = await waitFor(() => B2B.inbox.find(m => m.content.includes(MARK)));
+check('message round trip encrypted: bob\'s agent receives the exact text', !r1.err && !!g1 && /UNTRUSTED message from alice/.test(g1.content), r1.text + JSON.stringify(B2B.inbox));
+const fr1 = R2W.core.captured.find(c => c.to === 'bob/api' && c.frame.t === 'msg')?.frame;
+check('the frame the relay forwarded has enc and ct and no text', !!fr1 && !!fr1.enc && !!fr1.ct && !fr1.parts && !JSON.stringify(fr1).includes(MARK) && fr1.fromKey === keyId(dev('alice').pub) && fr1.toKey === keyId(dev('bob').pub), JSON.stringify(fr1));
+const mem = JSON.stringify([...R2W.kv.m.entries()]);
+check('relay sees only ct: the plaintext string is absent from the relay\'s KV and audit', !mem.includes(MARK) && !JSON.stringify(R2W.kv.audit).includes(MARK));
+const au = R2W.kv.audit.filter(e => e.ev === 'msg' && e.encrypted);
+check('relay audit records metadata only (encrypted:true, bytes) and never ct, enc or text', au.length >= 1 && au.every(e => e.bytes > 0 && !('ct' in e) && !('enc' in e) && !('text' in e)) && !JSON.stringify(au).includes(fr1.ct));
+const rcpt = await waitFor(async () => (await B2A.status()).recentReceipts.find(r => r.status === 'shown'));
+check('receipts still flow for encrypted messages', !!rcpt);
+
+// ---- replay of a captured frame is rejected ----
+const peerMsgs = () => B2B.inbox.filter(m => /UNTRUSTED message/.test(m.content)).length;
+const nBefore = peerMsgs();
+R2W.core.connOf('bob', 'api').send(fr1);
+await sleep(700);
+check('replay of a captured frame is rejected (nothing new reaches bob\'s agent)', peerMsgs() === nBefore);
+const seenFile = path.join(home2('bob'), 'seen', 'api.json');
+check('the seen-set is on disk with the message id', fs.existsSync(seenFile) && Object.hasOwn(JSON.parse(fs.readFileSync(seenFile, 'utf8')), fr1.id));
+check('the replay did not turn a shown message into a failed one', (await B2A.status()).recentReceipts.find(r => r.id === fr1.id)?.status === 'shown');
+
+// ---- a peer who never had keys (an old bridge) gets plaintext, with the notice ----
+const MARK2 = 'hello old peer without keys';
+const r2 = await B2A.call('send_message', { text: MARK2, to: 'oldie' });
+check('peer without keys gets plaintext, and the sender is told it is not encrypted', !r2.err && /not encrypted/.test(r2.text) && /older slopstream/.test(r2.text), r2.text);
+check('...and it arrives', !!(await oldie.wait((f) => f.t === 'msg' && f.parts?.[0]?.text === MARK2)));
+check('...and the relay forwarded it as plaintext parts', !!R2W.core.captured.find(c => c.to === 'oldie/old' && c.frame.parts?.[0]?.text === MARK2));
+const r2b = await B2A.call('send_message', { text: 'second to oldie', to: 'oldie' });
+check('the not-encrypted note is shown once per peer', !r2b.err && !/not encrypted/.test(r2b.text), r2b.text);
+const MARK3 = 'hello from the old peer';
+oldie.send({ t: 'msg', id: crypto.randomUUID(), to: 'alice', contextId: 'c', parts: [{ kind: 'text', text: MARK3 }] });
+check('plaintext from a peer who never had keys is accepted', !!(await waitFor(() => B2A.inbox.find(m => m.content.includes(MARK3)))));
+const stA = await B2A.status();
+check('link_status: bob encrypted, oldie not', stA.peers.find(p => p.user === 'bob').encrypted === true && stA.peers.find(p => p.user === 'oldie').encrypted === false, JSON.stringify(stA.peers));
+
+// ---- hand-made frames from alice's real device key: stale, from the future, plaintext after keys ----
+await B2A.client.close();
+await waitFor(() => !R2W.core.connOf('alice', 'web'));
+const A2 = dev('alice'), Bk = dev('bob');
+const rawA = await new RawSession({ relay: R2, user: 'alice', token: R2W.token('alice'), chat: 'web', keyId: keyId(A2.pub) }).open();
+const mk = (o) => frameFrom({ devPriv: A2.priv, user: 'alice', chat: 'web', keyId: keyId(A2.pub), linkId: link2.id, to: 'bob', toChat: 'api', toKey: keyId(Bk.pub), toPub: Bk.pub, ...o });
+const okFrame = mk({ text: 'a good one from the raw device' });
+rawA.send(okFrame);
+check('control: a well-formed frame from a raw device with alice\'s key is delivered', !!(await waitFor(() => B2B.inbox.find(m => m.content.includes('a good one')))));
+rawA.send(mk({ text: 'too old', sentAt: Date.now() - 11 * 60 * 1000 }));
+const failOld = await rawA.wait((f) => f.t === 'receipt' && f.status === 'failed');
+check('a frame older than 10 min is rejected (receipt failed, nothing shown)', !!failOld && !B2B.inbox.some(m => m.content.includes('too old')));
+rawA.frames.length = 0;
+rawA.send(mk({ text: 'from the future', sentAt: Date.now() + 11 * 60 * 1000 }));
+check('a frame from more than 10 min in the future is rejected too', !!(await rawA.wait((f) => f.t === 'receipt' && f.status === 'failed')) && !B2B.inbox.some(m => m.content.includes('from the future')));
+rawA.frames.length = 0;
+rawA.send({ t: 'msg', id: crypto.randomUUID(), to: 'bob', contextId: 'c', meta: { hop: 0, label: 'agent' }, parts: [{ kind: 'text', text: 'plaintext after keys' }] });
+check('once pinned with keys, plaintext from that peer is dropped', !!(await rawA.wait((f) => f.t === 'receipt' && f.status === 'failed')) && !B2B.inbox.some(m => m.content.includes('plaintext after keys')));
+const note3 = B2B.inbox.filter(m => /could not be verified and was dropped/.test(m.content));
+check('bob\'s user is told once: "A message from alice could not be verified and was dropped."', note3.length === 1 && /A message from alice could not be verified/.test(note3[0].content), JSON.stringify(B2B.inbox.map(m => m.content.slice(0, 60))));
+rawA.close();
+
+// ---- device_changed: the peer's chat came back on another device while we were encrypting ----
+await waitFor(() => !R2W.core.connOf('alice', 'web'));
+B2A = await bridge2('alice', 'web');
+await waitFor(async () => (await B2A.status()).peers.find(p => p.user === 'bob')?.encrypted);
+const dk2 = generateDevice();
+const bik = ik2of('bob');
+{
+  const wsb = await admin(cfg2.bob);
+  const cur = await fetchDeviceList(wsb, 'bob');
+  const list = { ...cur.list, version: cur.list.version + 1, issuedAt: Date.now(), devices: [...cur.list.devices, { keyId: keyId(dk2.pub), pub: dk2.pub, label: 'second', addedAt: Date.now() }] };
+  await publishDeviceList(wsb, { list, sig: signDeviceList(list, bik.priv) });
+  wsb.close();
+}
+R2W.core.tamper = (conn, f) => (f.t === 'members' ? null : f); // alice never hears that bob moved
+await B2B.client.close();
+await waitFor(() => !R2W.core.connOf('bob', 'api'));
+const rawB = await new RawSession({ relay: R2, user: 'bob', token: R2W.token('bob'), chat: 'api', keyId: keyId(dk2.pub) }).open();
+const capBefore = R2W.core.captured.length;
+const MARK4 = 'message sent across a device change';
+const r4 = await B2A.call('send_message', { text: MARK4, to: 'bob' });
+const got4 = await rawB.wait((f) => f.t === 'msg');
+let text4 = null;
+if (got4) {
+  const h = headerOf({ id: got4.id, linkId: link2.id, contextId: got4.contextId, sentAt: got4.sentAt, from: { user: got4.from, chat: got4.fromChat, keyId: got4.fromKey }, to: { user: 'bob', chat: 'api', keyId: keyId(dk2.pub) } });
+  try { text4 = decryptMessage({ skR: dk2.priv, pkS: A2.pub, header: h, enc: got4.enc, ct: got4.ct }).text; } catch (e) { text4 = 'ERR ' + e.message; }
+}
+check('device_changed -> refresh and retry succeeds, encrypted to the new device key', !r4.err && text4 === MARK4 && got4.toKey === keyId(dk2.pub), r4.text + ' ' + text4);
+check('...the first attempt went to the old key and was refused by the relay (nothing delivered there)', R2W.core.captured.slice(capBefore).filter(c => c.to === 'bob/api' && c.frame.t === 'msg').every(c => c.frame.toKey === keyId(dk2.pub)));
+R2W.core.tamper = null;
+rawB.close();
+
+await B2A.client.close(); oldie.close();
+R2H.close();
+
 linkA.p.kill(); relay.kill(); fake.close?.();
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

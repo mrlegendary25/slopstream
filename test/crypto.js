@@ -6,6 +6,7 @@ import * as hpke from '../bridge/crypto/hpke.js';
 import * as b64 from '../bridge/crypto/b64u.js';
 import { canonical } from '../bridge/crypto/canonical.js';
 import * as K from '../bridge/crypto/keys.js';
+import * as E from '../bridge/crypto/envelope.js';
 import os from 'node:os';
 import path from 'node:path';
 import { saveSecret, loadSecret, deleteSecrets, keysFile } from '../bridge/config.js';
@@ -169,6 +170,31 @@ check('device code: 20 digits in 5 groups, stable, and different for different k
   deleteSecrets(cfg, home, { store: fake });
   check('deleteSecrets removes the keychain items and the file', items.size === 0 && !fs.existsSync(keysFile(home)));
   fs.rmSync(home, { recursive: true, force: true });
+}
+
+// ---- message envelope (T14) ----
+{
+  const a = K.generateDevice(), b = K.generateDevice(), c = K.generateDevice();
+  const H = () => E.headerOf({ id: 'm1', linkId: 'L1', contextId: 'm1', sentAt: 1000, from: { user: 'alice', chat: 'web', keyId: K.keyId(a.pub) }, to: { user: 'bob', chat: 'api', keyId: K.keyId(b.pub) } });
+  const meta = { hop: 2, label: 'agent' };
+  const m = E.encryptMessage({ skS: a.priv, pkR: b.pub, header: H(), text: 'hello', meta });
+  const open = (o = {}) => E.decryptMessage({ skR: b.priv, pkS: a.pub, header: H(), ...m, ...o });
+  const fails = (fn) => { try { fn(); return false; } catch (e) { return /decrypt_failed|bad_payload/.test(e.message); } };
+  check('envelope round trip returns text and meta', JSON.stringify(open()) === JSON.stringify({ text: 'hello', meta }));
+  check('ciphertext is padded to a 256-byte multiple (+16 tag), so short messages look alike', b64.decode(m.ct).length === 256 + 16 && b64.decode(E.encryptMessage({ skS: a.priv, pkR: b.pub, header: H(), text: 'x'.repeat(100), meta }).ct).length === 256 + 16);
+  const m2 = E.encryptMessage({ skS: a.priv, pkR: b.pub, header: H(), text: 'hello', meta });
+  check('a fresh ephemeral key every time: same input, different enc and ct; no way to inject one', m2.enc !== m.enc && m2.ct !== m.ct && E.encryptMessage.length <= 1 && !/ephemeral/.test(E.encryptMessage.toString()));
+  const hv = (patch) => { const h = H(); return patch(h) || h; };
+  check('any change to the header fails to open (id, linkId, contextId, sentAt, from.user, from.chat, from.keyId, to.user, to.chat, to.keyId)',
+    [(h) => { h.id = 'm2'; }, (h) => { h.linkId = 'L2'; }, (h) => { h.contextId = 'z'; }, (h) => { h.sentAt = 1001; }, (h) => { h.from.user = 'carol'; }, (h) => { h.from.chat = 'x'; }, (h) => { h.from.keyId = K.keyId(c.pub); }, (h) => { h.to.user = 'dave'; }, (h) => { h.to.chat = 'x'; }, (h) => { h.to.keyId = K.keyId(c.pub); }]
+      .every((p) => fails(() => open({ header: hv(p) }))));
+  const flip = (s) => { const x = b64.decode(s); x[0] ^= 1; return b64.encode(x); };
+  check('tampered ct, tampered enc, wrong sender key, wrong recipient key all fail', fails(() => open({ ct: flip(m.ct) })) && fails(() => open({ enc: flip(m.enc) })) && fails(() => open({ pkS: c.pub })) && fails(() => open({ skR: c.priv })));
+  const badLabel = E.encryptMessage({ skS: a.priv, pkR: b.pub, header: H(), text: 'ok', meta: { hop: 0, label: 'root' } });
+  let why = ''; try { open(badLabel); } catch (e) { why = e.message; }
+  check('an invalid label authenticates but is refused as a bad payload', why === 'bad_payload', why);
+  check('an oversize text is refused before encrypting', fails(() => E.encryptMessage({ skS: a.priv, pkR: b.pub, header: H(), text: 'x'.repeat(8001), meta })));
+  check('headerOf takes exactly the header fields (extras cannot ride along)', Object.keys(E.headerOf({ id: 1, linkId: 2, contextId: 3, sentAt: 4, from: { user: 'a', chat: 'b', keyId: 'c', extra: 1 }, to: { user: 'a', chat: 'b', keyId: 'c' }, extra: 9 })).join() === 'v,id,linkId,contextId,sentAt,from,to');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
