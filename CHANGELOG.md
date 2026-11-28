@@ -2,7 +2,7 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-11-29
 
 Messages are encrypted on your device and can only be decrypted by the recipient's device. An independent review of the design is in progress ([docs/encryption.md](./docs/encryption.md)); until it's done we don't call it "end-to-end encrypted".
 
