@@ -10,6 +10,7 @@ export const defaultHome = () => process.env.SLOPSTREAM_HOME || path.join(os.hom
 export const configFile = (home = defaultHome()) => path.join(home, 'config.json');
 export const logFile = (home = defaultHome()) => path.join(home, 'log.jsonl');
 export const codexThreadFile = (chat, home = defaultHome()) => path.join(home, 'codex-threads', `${chat}.json`);
+export const keysFile = (home = defaultHome()) => path.join(home, 'keys.json');
 export const pausedFile = (chat, home = defaultHome()) => path.join(home, 'paused', `${chat}.json`);
 
 // The token lives in the OS keychain when there is one (bridge/secrets.js). config.json then has
@@ -102,3 +103,61 @@ export function logLine(obj, home = defaultHome()) {
 export const DEFAULT_RELAY = process.env.SLOPSTREAM_RELAY || 'wss://slopstream-relay.slopstream.workers.dev';
 export const chatSettingsFile = (chat, home = defaultHome()) => path.join(home, 'chats', `${chat}.json`);
 export const activityFile = (chat, home = defaultHome()) => path.join(home, 'activity', `${chat}.json`);
+
+// ---- Named secrets (the identity key and the device key) ----
+// Same idea as the token: the OS keychain when there is one, otherwise the file. They live in <home>/keys.json rather than
+// config.json so that `logout` and a fresh `login` (which rewrite config.json) never lose them: a person who logs out and in again
+// on the only device that holds their identity key must not be locked out of it. The file records where each secret went:
+//   { user, relay, stores: { name: 'keychain'|'libsecret'|'dpapi'|'file' }, secrets: { name: <dpapi blob, or the value for 'file'> } }
+// It belongs to one login (user + relay); a different login starts a new, empty file.
+const readKeys = (cfg, home) => {
+  try {
+    const k = JSON.parse(fs.readFileSync(keysFile(home), 'utf8'));
+    if (k && k.user === cfg.user && k.relay === cfg.relay) return { stores: {}, secrets: {}, ...k };
+  } catch { /* none yet */ }
+  return { user: cfg.user, relay: cfg.relay, stores: {}, secrets: {} };
+};
+const writeKeys = (k, home) => {
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const tmp = keysFile(home) + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(k, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, keysFile(home));
+};
+
+// Returns the kind it stored with.
+export function saveSecret(cfg, name, value, home = defaultHome(), { store = makeSecretStore() } = {}) {
+  const k = readKeys(cfg, home);
+  const account = `${secretAccount(cfg, home)}:${name}`;
+  let kind = 'file';
+  delete k.secrets[name];
+  if (store.kind !== 'file' && store.available()) {
+    try {
+      const { blob } = store.set(account, value);
+      if (store.get(account, blob) === value) { kind = store.kind; if (blob) k.secrets[name] = blob; } // only trust it once it reads back
+    } catch { /* fall back to the file below */ }
+  }
+  if (kind === 'file') k.secrets[name] = value;
+  k.stores[name] = kind;
+  writeKeys(k, home);
+  return kind;
+}
+
+export function loadSecret(cfg, name, home = defaultHome(), { store = makeSecretStore() } = {}) {
+  if (!cfg) return null;
+  const k = readKeys(cfg, home);
+  const kind = k.stores[name];
+  if (!kind) return null;
+  if (kind === 'file') return k.secrets[name] || null;
+  if (store.kind !== kind) return null;
+  try { return store.get(`${secretAccount(cfg, home)}:${name}`, k.secrets[name]) || null; } catch { return null; }
+}
+
+// Removes every named secret of this login (keychain items and keys.json).
+export function deleteSecrets(cfg, home = defaultHome(), { store = makeSecretStore() } = {}) {
+  if (!cfg) return;
+  const k = readKeys(cfg, home);
+  for (const [name, kind] of Object.entries(k.stores)) {
+    if (kind !== 'file' && store.kind === kind) { try { store.del(`${secretAccount(cfg, home)}:${name}`); } catch { /* best effort */ } }
+  }
+  fs.rmSync(keysFile(home), { force: true });
+}

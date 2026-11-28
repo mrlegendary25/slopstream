@@ -33,6 +33,7 @@ import { sanitize, frameBody } from './inbound.js';
 import { detectInjection, flagLine } from './injection.js';
 import { readActivity, writeActivity, turnCount, nextHop } from './activity.js';
 import { loadChatSettings } from './chat-settings.js';
+import { loadDeviceKey } from './keys-local.js';
 import { scanSecrets, redactSecrets, describeFindings } from './secret-scan.js';
 
 const cfg = loadConfig();
@@ -46,6 +47,8 @@ const GATE_MODE = (process.env.SLOPSTREAM_GATE || (PUSH ? 'off' : 'native')).toL
 const gate = makeGate({ mode: GATE_MODE, cmd: process.env.SLOPSTREAM_GATE_CMD || '' });
 const err = (...a) => console.error('[slopstream]', ...a);
 
+// The bridge holds the device key only (never the identity key). Without one, encryption is unavailable and `slopstream doctor` says why.
+const DEVICE_KEY = cfg && cfg.token ? loadDeviceKey(cfg) : null;
 const state = { ws: null, linkId: null, peers: [], connected: false, fatal: null, inbox: [], receipts: new Map() }; // receipts: msg id -> { id, to, status, at }
 // One entry per message, holding its latest status. It only moves forward; 'declined' is final.
 const RANK = { delivered: 1, accepted: 2, inbox: 3, shown: 4, read: 5 };
@@ -377,7 +380,7 @@ function connect() {
   state.ws = ws;
   let lastPong = Date.now(); let hb = null;
   ws.on('open', () => {
-    ws.send(JSON.stringify({ t: 'hello', v: 4, clientVersion: VERSION, user: cfg.user, token: cfg.token, chat: CHAT, agent: AGENT }));
+    ws.send(JSON.stringify({ t: 'hello', v: 4, clientVersion: VERSION, user: cfg.user, token: cfg.token, chat: CHAT, agent: AGENT, ...(DEVICE_KEY ? { keyId: DEVICE_KEY.keyId } : {}) }));
     // Proxies drop idle WebSockets. The literal string matters: Cloudflare answers it without waking the relay.
     hb = setInterval(() => {
       if (Date.now() - lastPong > 60000) { ws.terminate(); return; }

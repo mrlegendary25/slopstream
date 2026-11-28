@@ -6,6 +6,9 @@ import * as hpke from '../bridge/crypto/hpke.js';
 import * as b64 from '../bridge/crypto/b64u.js';
 import { canonical } from '../bridge/crypto/canonical.js';
 import * as K from '../bridge/crypto/keys.js';
+import os from 'node:os';
+import path from 'node:path';
+import { saveSecret, loadSecret, deleteSecrets, keysFile } from '../bridge/config.js';
 
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
@@ -147,6 +150,25 @@ check('device code: 20 digits in 5 groups, stable, and different for different k
   const s = b64.encode(crypto.randomBytes(16));
   const p = K.joinProof(s, 'abcde-fghjk', 'bob', IK.pub);
   check('join proof: deterministic, code spelling does not matter, and bound to every input', p === K.joinProof(s, 'ABCDEFGHJK', 'bob', IK.pub) && p !== K.joinProof(s, 'abcde-fghjm', 'bob', IK.pub) && p !== K.joinProof(s, 'abcde-fghjk', 'bobby', IK.pub) && p !== K.joinProof(s, 'abcde-fghjk', 'bob', K.generateIdentity().pub) && p !== K.joinProof(b64.encode(crypto.randomBytes(16)), 'abcde-fghjk', 'bob', IK.pub) && b64.isB64u(p, 32));
+}
+
+// ---- named secrets (T12): keychain, file, and surviving a re-login ----
+{
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-keys-'));
+  const cfg = { relay: 'wss://r.test', user: 'alice', token: 'x' };
+  const items = new Map();
+  const fake = { kind: 'keychain', available: () => true, set: (a, v) => { items.set(a, v); return {}; }, get: (a) => items.get(a) ?? null, del: (a) => { items.delete(a); } };
+  const dk = K.generateDevice();
+  check('saveSecret uses the keychain when there is one, and keys.json holds no private key', saveSecret(cfg, 'deviceKey', dk.priv, home, { store: fake }) === 'keychain' && !fs.readFileSync(keysFile(home), 'utf8').includes(dk.priv) && [...items.keys()].every((k) => k.endsWith(':deviceKey')));
+  check('loadSecret reads it back from the keychain', loadSecret(cfg, 'deviceKey', home, { store: fake }) === dk.priv);
+  check('a different login (other user) does not see it', loadSecret({ ...cfg, user: 'bob' }, 'deviceKey', home, { store: fake }) === null);
+  check('the keychain being unavailable reads as missing, not as an error', loadSecret(cfg, 'deviceKey', home, { store: { kind: 'file' } }) === null);
+  const broken = { ...fake, set: () => { throw new Error('locked'); } };
+  const ik = K.generateIdentity();
+  check('a keychain that refuses falls back to the file', saveSecret(cfg, 'identityKey', ik.priv, home, { store: broken }) === 'file' && loadSecret(cfg, 'identityKey', home, { store: fake }) === ik.priv);
+  deleteSecrets(cfg, home, { store: fake });
+  check('deleteSecrets removes the keychain items and the file', items.size === 0 && !fs.existsSync(keysFile(home)));
+  fs.rmSync(home, { recursive: true, force: true });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

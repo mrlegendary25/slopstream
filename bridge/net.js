@@ -18,7 +18,7 @@ export function admin(cfg) {
     ws.on('close', () => { if (hb) clearInterval(hb); });
     const onMsg = (raw) => {
       const m = JSON.parse(raw.toString());
-      if (m.t === 'welcome') { ws.off('message', onMsg); resolve(ws); }
+      if (m.t === 'welcome') { ws.off('message', onMsg); ws.welcome = m; resolve(ws); }
       else if (m.t === 'error') reject(new RelayError(m.code, m.message));
     };
     ws.on('message', onMsg);

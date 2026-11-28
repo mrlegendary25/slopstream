@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { loadConfig, saveConfig, deleteSecret, configFile, DEFAULT_RELAY, codexThreadFile, pausedFile, defaultHome } from './config.js';
+import { loadConfig, saveConfig, deleteSecret, deleteSecrets, configFile, DEFAULT_RELAY, codexThreadFile, pausedFile, defaultHome } from './config.js';
 import { admin, nextMsg, normCode } from './net.js';
 import { runInit } from './init.js';
 import { maybeNotifyUpdate } from './update-check.js';
@@ -15,6 +15,7 @@ import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
 import { runDoctor } from './doctor.js';
 import { readLog, formatEntry, parseSince, clearLogs, logFiles } from './history.js';
+import { ensureKeys, keysProblem } from './keys-local.js';
 import { demoUp, demoStatus, demoPeer, demoDown } from './demo.js';
 
 const args = process.argv.slice(2);
@@ -97,6 +98,16 @@ async function needRelayProtocol(cfg, min, what) {
   if (typeof p === 'number' && p < min) die(`This relay is older than slopstream (protocol ${p}, needs ${min}) and doesn't support ${what}.\n  → Ask the relay's operator to update it, or use a relay that does.`);
 }
 
+// A human command's connection, with this device's keys checked first (made on the very first run). Stops with the reason if they're not usable.
+async function adminKeyed(cfg) {
+  const ws = await admin(cfg);
+  const r = await ensureKeys(cfg, ws);
+  const problem = keysProblem(r);
+  if (problem) { ws.close(); die(problem); }
+  if (r.status === 'created') console.log('Made this device\'s encryption keys and published your signed device list.');
+  return ws;
+}
+
 const needCfg = () => loadHuman() || die('Not set up. Run: slopstream login');
 
 async function main() {
@@ -117,7 +128,7 @@ async function main() {
       const target = rest[0]?.startsWith('@') ? rest[0].slice(1) : null;
       const chat = (target ? rest[1] : rest[0]) || defaultChat(process.cwd());
       console.log(`Chat label: ${chat}`);
-      const ws = await admin(cfg);
+      const ws = await adminKeyed(cfg);
       ws.send(JSON.stringify({ t: 'list_links' }));
       const { links } = await nextMsg(ws, ['links'], 5000);
       const mineLink = links.find(l => l.members.some(m => m.user === cfg.user && m.chat === chat));
@@ -168,7 +179,7 @@ async function main() {
       const viaBrowser = await browserConfirms(cfg);
       if (!viaBrowser && !yes && !/^y(es)?$/i.test((await ask('[y/N] ')).trim())) die('Cancelled.');
       const init = args.includes('--no-init') ? null : await initFolder(chat);
-      const ws = await admin(cfg);
+      const ws = await adminKeyed(cfg);
       ws.send(JSON.stringify({ t: 'pair_accept', code, chat }));
       await waitConfirming(ws, cfg, ['pair_waiting'], (m) => normCode(m.code) === code, 'Run the same command again: slopstream join ' + input, 8000);
       console.log(`Waiting for @${inv.inviter} to approve... (you can close this; check later with: slopstream links)`);
@@ -181,7 +192,7 @@ async function main() {
       break;
     }
     case 'devices': {
-      const cfg = needCfg(); const ws = await admin(cfg);
+      const cfg = needCfg(); const ws = await adminKeyed(cfg);
       if (rest[0] === 'revoke') {
         if (!rest[1]) die('usage: slopstream devices revoke <id-prefix>');
         ws.send(JSON.stringify({ t: 'device_list' }));
@@ -210,7 +221,7 @@ async function main() {
       break;
     }
     case 'requests': {
-      const ws = await admin(needCfg());
+      const ws = await adminKeyed(needCfg());
       ws.send(JSON.stringify({ t: 'list_requests' }));
       const { invites, incoming = [] } = await nextMsg(ws, ['requests'], 5000);
       if (incoming.length) {
@@ -231,7 +242,7 @@ async function main() {
       if (cmd === 'approve') requireHuman(cmd);
       const code = rest[0]; if (!code) die(`usage: slopstream ${cmd} <code>${cmd === 'approve' ? ' [--yes]' : ''}`);
       const apcfg = needCfg();
-      const ws = await admin(apcfg);
+      const ws = await adminKeyed(apcfg);
       ws.send(JSON.stringify({ t: 'list_requests' }));
       const { invites } = await nextMsg(ws, ['requests'], 5000);
       const v = invites.find(x => normCode(x.code) === normCode(code));
@@ -268,9 +279,9 @@ async function main() {
       await waitConfirming(ws, cfg, ['account_deleted'], () => true, 'Nothing was deleted. Run: slopstream account delete');
       console.log(`Your account was deleted from the relay.`);
       if (/^y(es)?$/i.test((await ask('Also delete the local settings and message history in ' + defaultHome() + '? [y/N] ')).trim())) {
-        deleteSecret(cfg); fs.rmSync(defaultHome(), { recursive: true, force: true });
+        deleteSecret(cfg); deleteSecrets(cfg); fs.rmSync(defaultHome(), { recursive: true, force: true });
         console.log('Deleted. To remove the command too: npm uninstall -g slopstream');
-      } else { deleteSecret(cfg); fs.rmSync(configFile(), { force: true }); console.log('Your login on this machine was removed; your message history is kept (slopstream history --clear deletes it).'); }
+      } else { deleteSecret(cfg); deleteSecrets(cfg); fs.rmSync(configFile(), { force: true }); console.log('Your login on this machine was removed; your message history is kept (slopstream history --clear deletes it).'); }
       ws.close(); break;
     }
     case 'history': {

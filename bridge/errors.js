@@ -39,6 +39,11 @@ export const ERRORS = {
   not_for_you: { msg: 'This invite was made for someone else.', fix: 'Ask the sender for an invite made for you, or a plain link.' },
   too_many_confirms: { msg: 'You have too many requests waiting for approval in your browser.', fix: 'Finish or wait out the open ones (they expire in 10 minutes), then try again.' },
   upgrade_required: { msg: 'This relay needs a newer slopstream.', fix: 'Run: npm install -g slopstream@latest   (Claude plugin: /plugin update slopstream)' },
+  bad_signature: { msg: 'The relay refused a security key list because its signature did not check out.', fix: 'Run: slopstream doctor   (if it keeps happening, run: slopstream keys reset)' },
+  stale_version: { msg: 'A newer device list is already published for your account.', fix: 'Run: slopstream devices   to see what the relay has, then try again.' },
+  too_many_devices: { msg: 'You have the maximum number of devices.', fix: 'Remove one you no longer use: slopstream devices revoke <id>' },
+  device_changed: { msg: 'The other person\'s device changed while you were sending.', fix: 'Try again in a moment.' },
+  encryption_required: { msg: 'This relay only accepts encrypted messages.', fix: 'Update slopstream: npm install -g slopstream@latest' },
   // Bridge-side reasons (no relay code)
   secret_detected: { msg: 'The message looks like it contains a secret, so it was not sent.', fix: 'Remove the secret from the message, or confirm in the pop-up if you really mean to send it.' },
   timeout: { msg: 'The relay did not answer in time.', fix: 'Check your connection, then try again. Run: slopstream doctor' },

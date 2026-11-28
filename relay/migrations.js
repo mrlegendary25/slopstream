@@ -5,6 +5,8 @@ export const MIGRATIONS = [
   (kv) => {},
   // 2: accounts get ghCreatedAt (when the GitHub account was made). null means "unknown, treat as old", so nobody is suddenly limited.
   (kv) => { for (const [k, acc] of kv.list('account:')) if (!('ghCreatedAt' in acc)) kv.put(k, { ...acc, ghCreatedAt: null }); },
+  // 3: protocol 5 adds keys:<user> (signed device lists). Nothing to convert; the marker keeps the schema number honest.
+  (kv) => {},
 ];
 
 // Runs every pending migration in order and records the schema number after EACH one, so a crash

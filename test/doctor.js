@@ -35,6 +35,11 @@ const find = (checks, id) => checks.find(c => c.id === id);
 
 cli(folder, homeA, 'init', 'doc', '--agent', 'claude');
 
+// a device that never ran a link command has no keys yet: doctor says so and names the command that makes them
+const nokeys = cli(folder, homeA, 'doctor');
+check('no encryption key yet: doctor flags it and says how to fix it', nokeys.code === 1 && /this device has no encryption key/.test(nokeys.out) && /slopstream devices/.test(nokeys.out), nokeys.out);
+cli(folder, homeA, 'devices');
+
 // healthy
 const ok = cli(folder, homeA, 'doctor');
 check('healthy wired folder: all checks pass, exit 0', ok.code === 0 && !/✗/.test(ok.out) && /All good/.test(ok.out), ok.out);

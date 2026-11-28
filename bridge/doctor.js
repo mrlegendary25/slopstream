@@ -9,6 +9,8 @@ import { ver, atLeast, binFor, CLAUDE_MIN } from './agents.js';
 import { VERSION, cmpVersion } from './version.js';
 import { latestVersion } from './update-check.js';
 import { RelayError } from './errors.js';
+import { loadLocalKeys, fetchDeviceList } from './keys-local.js';
+import { verifyDeviceList } from './crypto/keys.js';
 
 const START_CLAUDE = 'claude --dangerously-load-development-channels server:slopstream';
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
@@ -110,8 +112,7 @@ export async function collectChecks({ cwd = process.cwd(), chat: chatOpt, env = 
       const link = links.find(l => l.members.some(m => m.user === cfg.user && m.chat === chat));
       if (link) mine = { link, me: link.members.find(m => m.user === cfg.user && m.chat === chat), peers: link.members.filter(m => !(m.user === cfg.user && m.chat === chat)) };
     } catch { /* treated as unknown below */ }
-    try { ws.close(); } catch { /* closing */ }
-  } else if (ws) { try { ws.close(); } catch { /* closing */ } }
+  }
   if (!ws || !chat) { add('linked', null, 'skipped'); add('peers', null, 'skipped'); add('session', null, 'skipped'); }
   else if (!mine) { add('linked', false, `chat "${chat}" is not linked to anyone`, 'slopstream link   (or: slopstream join <code>)'); add('peers', null, 'skipped'); add('session', null, 'skipped'); }
   else {
@@ -119,6 +120,31 @@ export async function collectChecks({ cwd = process.cwd(), chat: chatOpt, env = 
     add('peers', null, mine.peers.map(p => `${p.user} is ${p.online ? 'online' : 'offline'}`).join(', '));
     add('session', null, mine.me.online ? "this chat's agent session is online" : `this chat's agent session is not running. Start it with: ${folder?.agent === 'codex' ? 'codex' : START_CLAUDE}`);
   }
+
+  // encryption keys (read-only: doctor never creates or publishes keys)
+  if (!ws) { add('keys', null, 'encryption keys: skipped'); add('peer-keys', null, 'peers\' keys: skipped'); }
+  else if ((ws.welcome?.protocol || 0) < 5) { add('keys', null, 'encryption keys: this relay is older than protocol 5, so messages are not encrypted'); add('peer-keys', null, 'peers\' keys: skipped'); }
+  else {
+    try {
+      const local = loadLocalKeys(cfg, home);
+      const mineList = await fetchDeviceList(ws, cfg.user);
+      if (!local.dk) add('keys', false, 'this device has no encryption key', 'slopstream devices   (any link command also makes the keys)');
+      else if (!mineList) add('keys', false, 'your signed device list is not published', 'slopstream devices   (it publishes the list)');
+      else if (!verifyDeviceList(mineList.list, mineList.sig, cfg.user, null).ok) add('keys', false, 'the relay holds a device list for you that does not verify', 'slopstream keys reset');
+      else if (!mineList.list.devices.some(d => d.keyId === local.dk.keyId)) add('keys', false, 'this device is not in your signed device list (it was revoked or never linked)', 'slopstream devices');
+      else add('keys', true, `this device's encryption key is in your signed list (${mineList.list.devices.length} device${mineList.list.devices.length > 1 ? 's' : ''})`);
+      if (mine) {
+        const seen = new Set(); const parts = [];
+        for (const p of mine.peers) {
+          if (seen.has(p.user)) continue; seen.add(p.user);
+          const pl = await fetchDeviceList(ws, p.user);
+          parts.push(`${p.user}: ${pl && verifyDeviceList(pl.list, pl.sig, p.user, null).ok ? 'has keys' : pl ? 'sent a list that does not verify' : 'no keys (older slopstream; messages with them are not encrypted)'}`);
+        }
+        add('peer-keys', null, `peers' keys: ${parts.join('; ')}`);
+      } else add('peer-keys', null, "peers' keys: skipped");
+    } catch (e) { add('keys', null, `encryption keys: could not check (${e.message})`); add('peer-keys', null, "peers' keys: skipped"); }
+  }
+  if (ws) { try { ws.close(); } catch { /* closing */ } }
 
   // the tool guard hooks (Claude folders)
   if (folder?.agent === 'claude') {

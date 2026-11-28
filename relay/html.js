@@ -60,6 +60,16 @@ export function confirmPage({ action, other, theirChat, myChat, id, csrf }) {
 <button type="submit" name="decision" value="deny">Cancel</button>
 </form>`);
   }
+  if (action === 'reset_keys') {
+    return page('Replace security keys', `<h1>Replace your Slopstream security keys?</h1>
+<p>This gives your account a new identity key. Everyone you are linked with will see a key-change warning and must check your safety number again before messages flow.</p>
+<div class="card warn">Only continue if you just ran <code>slopstream keys reset</code> yourself. If you didn't, click Cancel: something on your computer may be trying to take over your identity.</div>
+<form method="post" action="/c/${esc(id)}">
+<input type="hidden" name="csrf" value="${esc(csrf)}">
+<button type="submit" name="decision" value="approve">Replace my keys</button>
+<button type="submit" name="decision" value="deny">Cancel</button>
+</form>`);
+  }
   const q = action === 'accept'
     ? `<h1>Link your chat '${esc(myChat)}' with @${esc(other.user)}'s chat '${esc(theirChat)}'?</h1>
 <div class="card">${person(other)}</div>
