@@ -90,6 +90,13 @@ async function waitConfirming(ws, cfg, types, mine, retryHint, firstTimeout = 0)
 }
 
 const loadHuman = () => loadConfig(defaultHome(), { migrate: true }); // human commands only: moves an old plain-file token into the keychain
+// Commands that need a newer relay say so once, instead of waiting for an answer that never comes.
+async function needRelayProtocol(cfg, min, what) {
+  let p = null;
+  try { p = (await getJson(`${httpBase(cfg.relay)}/v1/info`)).protocol; } catch { return; } // unreachable: the command's own error will say so
+  if (typeof p === 'number' && p < min) die(`This relay is older than slopstream (protocol ${p}, needs ${min}) and doesn't support ${what}.\n  → Ask the relay's operator to update it, or use a relay that does.`);
+}
+
 const needCfg = () => loadHuman() || die('Not set up. Run: slopstream login');
 
 async function main() {
@@ -253,7 +260,7 @@ async function main() {
     case 'account': {
       if (rest[0] !== 'delete') die('usage: slopstream account delete');
       requireHuman('account delete');
-      const cfg = needCfg();
+      const cfg = needCfg(); await needRelayProtocol(cfg, 4, 'account deletion');
       console.log(`This permanently deletes @${cfg.user}'s account on ${cfg.relay}: every link ends, every device is logged out, and the relay forgets you. It can't be undone.`);
       if (!/^yes$/i.test((await ask(`Type your username (${cfg.user}) to confirm: `)).trim() === cfg.user ? 'yes' : '')) die('Not deleted: the name did not match.');
       const ws = await admin(cfg);
@@ -277,7 +284,8 @@ async function main() {
         break;
       }
       if (args.includes('--relay')) {
-        const ws = await admin(needCfg());
+        const hcfg = needCfg(); await needRelayProtocol(hcfg, 4, 'relay history');
+        const ws = await admin(hcfg);
         ws.send(JSON.stringify({ t: 'my_activity', sinceDays: Math.min(30, Math.max(1, Math.round((Date.now() - (parseSince(opt('since') || '7d') || Date.now() - 7 * 86400000)) / 86400000))) }));
         const { events } = await nextMsg(ws, ['activity'], 8000);
         if (args.includes('--json')) console.log(JSON.stringify(events, null, 2));
@@ -295,7 +303,8 @@ async function main() {
     case 'block':
     case 'unblock': {
       const target = rest[0]; if (!target) die(`usage: slopstream ${cmd} <user>`);
-      const ws = await admin(needCfg());
+      const bcfg = needCfg(); await needRelayProtocol(bcfg, 4, 'block and unblock');
+      const ws = await admin(bcfg);
       ws.send(JSON.stringify({ t: cmd, user: target }));
       const r = await nextMsg(ws, [cmd === 'block' ? 'blocked' : 'unblocked'], 5000);
       console.log(cmd === 'block'
@@ -304,7 +313,8 @@ async function main() {
       ws.close(); break;
     }
     case 'blocks': {
-      const ws = await admin(needCfg());
+      const bkcfg = needCfg(); await needRelayProtocol(bkcfg, 4, 'blocking');
+      const ws = await admin(bkcfg);
       ws.send(JSON.stringify({ t: 'list_blocks' }));
       const { users } = await nextMsg(ws, ['blocks'], 5000);
       console.log(users.length ? users.map(u => `@${u}`).join('\n') : 'You have not blocked anyone.');
@@ -312,7 +322,8 @@ async function main() {
     }
     case 'report': {
       const [target, ...why] = rest; if (!target) die('usage: slopstream report <user> [what happened]');
-      const ws = await admin(needCfg());
+      const rcfg = needCfg(); await needRelayProtocol(rcfg, 4, 'reports');
+      const ws = await admin(rcfg);
       ws.send(JSON.stringify({ t: 'report', user: target, reason: why.join(' ') }));
       await nextMsg(ws, ['reported'], 5000);
       console.log(`Thanks. Your report about @${target.replace(/^@/, '')} was sent to the relay's operator. It holds your reason and how many links you share, never message text. To stop them reaching you, also run: slopstream block ${target.replace(/^@/, '')}`);
