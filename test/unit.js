@@ -400,5 +400,21 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   fs.rmSync(h, { recursive: true, force: true });
 }
 
+// --- retention table ---
+{
+  const { RETENTION } = await import('../relay/retention.js');
+  const src = ['../relay/core.js', '../relay/migrations.js'].map(f => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
+  const used = new Set();
+  for (const m of src.matchAll(/['"`]([a-z]+:)(?=['"`]|\$\{)/g)) used.add(m[1]);
+  for (const m of src.matchAll(/kv\.(?:put|get|del|list)\(\s*['"`]([a-z]+)['"`]/g)) used.add(m[1]);
+  for (const x of ['https:', 'http:']) used.delete(x);
+  const listed = new Set(RETENTION.map(r => r.prefix));
+  const missing = [...used].filter(p => !listed.has(p));
+  check('every KV prefix written in relay/core.js has a RETENTION entry', used.size >= 15 && missing.length === 0, `missing: ${missing.join(' ')} (found ${[...used].join(' ')})`);
+  check('RETENTION covers the audit log and says what each record keeps and when it goes', listed.has('audit') && RETENTION.every(r => r.keeps && r.deletedWhen));
+  const doc = fs.readFileSync(new URL('../docs/data.md', import.meta.url), 'utf8');
+  check('docs/data.md lists every RETENTION entry', RETENTION.every(r => doc.includes('`' + r.prefix + '`')), RETENTION.filter(r => !doc.includes('`' + r.prefix + '`')).map(r => r.prefix).join(' '));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

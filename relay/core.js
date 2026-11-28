@@ -9,6 +9,7 @@
 // Wire format is A2A-shaped (contextId + parts[]) but this is NOT full A2A yet.
 
 import { migrate } from './migrations.js';
+import { ACCOUNT_IDLE_DAYS, REPORT_DAYS, DEVICE_IDLE_DAYS_DEFAULT } from './retention.js';
 import crypto from 'node:crypto';
 import { invitePage, gonePage, landingPage, confirmPage, messagePage } from './html.js';
 
@@ -62,6 +63,7 @@ export function configFromEnv(env) {
     newAccountDays: num(env.NEW_ACCOUNT_DAYS, 7),
     ghMinAgeDays: num(env.GH_MIN_AGE_DAYS, 30),
     adminToken: str(env.ADMIN_TOKEN, ''),
+    deviceIdleDays: num(env.DEVICE_IDLE_DAYS, DEVICE_IDLE_DAYS_DEFAULT),
     userRateMax: num(env.USER_RATE_MAX, 60), // msgs per USER across all their links per window
     maxGroupSize: num(env.MAX_GROUP_SIZE, 3), // how many chats can share one link
     publicUrl: str(env.PUBLIC_URL, '').replace(/\/+$/, ''),
@@ -118,6 +120,7 @@ export class RelayCore {
     this.rate = new Map();    // linkId -> [timestamps]
     this.userRate = new Map(); // user -> [timestamps]
     this.ipOpens = new Map();  // ip -> [timestamps of websocket opens]
+    this.lastRetentionSweep = 0;
     this.authFails = new Map();   // ip -> [timestamps of failed hellos]
     this.startsByIp = new Map();  // ip -> [timestamps of GitHub login starts]
     this.acceptFails = new Map(); // user -> [timestamps of bad pair_accept codes]
@@ -192,6 +195,7 @@ export class RelayCore {
     for (const [k, inv] of this.kv.list('invite:')) if (inv.exp < now) this.kv.del(k);
     for (const [k, d] of this.kv.list('devauth:')) if (d.exp < now) this.kv.del(k);
     for (const [k, o] of this.kv.list('oauth:')) if (o.exp < now) this.kv.del(k);
+    this.retentionSweep(now);
     const statsKeep = dayOf(now - 90 * 86400000);
     for (const [k] of this.kv.list('stats:')) if (k.slice('stats:'.length) < statsKeep) this.kv.del(k);
     const keepFrom = new Date(now - 2 * 86400000).toISOString().slice(0, 10); // daily directed-invite counters live two days
@@ -200,7 +204,7 @@ export class RelayCore {
       if (cf.exp >= now) continue;
       this.kv.del(k);
       this.audit({ ev: 'confirm_expired', user: cf.user });
-      for (const c of this.adminConnsOf(cf.user)) c.send({ t: 'confirm_expired', id: cf.id, code: displayCode(cf.action.code) });
+      for (const c of this.adminConnsOf(cf.user)) c.send({ t: 'confirm_expired', id: cf.id, code: cf.action.code ? displayCode(cf.action.code) : '' });
     }
     for (const [ip, arr] of this.authFails) {
       const fresh = arr.filter(t => now - t < AUTH_FAIL_WINDOW_MS);
@@ -325,13 +329,13 @@ export class RelayCore {
         this.kv.del(key);
         return json(200, { status: 'error', code: 'name_taken', message: 'that username is already used on this relay' });
       }
-      this.kv.put('account:' + name, { name, ghId: who.id, ghLogin: who.login, createdAt: now, ghCreatedAt: ghCreated });
+      this.kv.put('account:' + name, { name, ghId: who.id, ghLogin: who.login, createdAt: now, lastActiveAt: now, ghCreatedAt: ghCreated });
       this.kv.put('gh:' + who.id, name);
       this.bump('accounts');
     } else {
       // The relay username never changes after creation (links reference it), even if the person renames on GitHub.
       const acc = this.kv.get('account:' + name);
-      if (acc) { acc.ghLogin = who.login; if (ghCreated) acc.ghCreatedAt = ghCreated; this.kv.put('account:' + name, acc); }
+      if (acc) { acc.ghLogin = who.login; acc.lastActiveAt = now; if (ghCreated) acc.ghCreatedAt = ghCreated; this.kv.put('account:' + name, acc); }
     }
     const mine = this.kv.list('device:').filter(([, dv]) => dv.user === name);
     if (mine.length >= c.maxDevices) {
@@ -368,7 +372,7 @@ export class RelayCore {
     const id = crypto.randomBytes(24).toString('base64url');
     this.kv.put('confirm:' + id, { id, user, ghId: acc.ghId, action, csrf: crypto.randomBytes(24).toString('base64url'), createdAt: now, exp: now + this.config.confirmTtlMs });
     this.audit({ ev: 'confirm_required', user, action: action.t });
-    conn.send({ t: 'confirm_required', id, url: `${this.config.publicUrl}/c/${id}`, action: action.t === 'accept' ? 'accept' : 'approve', code: displayCode(normCode(action.code)), expiresInSec: this.config.confirmTtlMs / 1000 });
+    conn.send({ t: 'confirm_required', id, url: `${this.config.publicUrl}/c/${id}`, action: action.t === 'accept' ? 'accept' : action.t === 'delete_account' ? 'delete' : 'approve', code: action.code ? displayCode(normCode(action.code)) : '', expiresInSec: this.config.confirmTtlMs / 1000 });
   }
 
   getConfirm(id) {
@@ -437,7 +441,14 @@ export class RelayCore {
     this.kv.del('confirm:' + id); // single use
     const a = cf.action;
     const toUser = (o) => { for (const c of this.adminConnsOf(cf.user)) c.send(o); };
-    const dcode = displayCode(normCode(a.code));
+    const dcode = a.code ? displayCode(normCode(a.code)) : '';
+    if (a.t === 'delete_account') {
+      if (decision === 'deny') { this.audit({ ev: 'confirm_denied', user: cf.user, action: a.t }); toUser({ t: 'confirm_declined', id, code: '' }); return html(200, messagePage('Not deleted', 'Your account was not deleted. You can close this tab.'), STRICT); }
+      this.audit({ ev: 'confirm_ok', user: cf.user, action: a.t });
+      toUser({ t: 'account_deleted' });
+      this.eraseAccount(cf.user, 'confirmed');
+      return html(200, messagePage('Account deleted', 'Everything the relay held about you is gone. You can close this tab.'), STRICT);
+    }
     if (decision === 'deny') {
       this.audit({ ev: 'confirm_denied', user: cf.user, action: a.t });
       if (a.t === 'accept') toUser({ t: 'confirm_declined', id, code: dcode });
@@ -452,6 +463,7 @@ export class RelayCore {
 
   // What the confirm page shows, from the live invite (the state may have changed while the request was parked).
   confirmView(cf) {
+    if (cf.action.t === 'delete_account') return { action: 'delete', other: null, theirChat: '', myChat: '' };
     const inv = this.getInvite(cf.action.code);
     if (!inv) return null;
     if (cf.action.t === 'accept') {
@@ -657,7 +669,10 @@ export class RelayCore {
       const dev = this.kv.get('device:' + given);
       if (!dev || (user && user !== dev.user)) return fail();
       meta.user = dev.user; meta.deviceId = dev.id;
-      if (now - dev.lastSeenAt > 3600000) { dev.lastSeenAt = now; this.kv.put('device:' + given, dev); } // throttled: no write per connect
+      if (now - dev.lastSeenAt > 3600000) { // throttled: no write per connect
+        dev.lastSeenAt = now; this.kv.put('device:' + given, dev);
+        const acc = this.kv.get('account:' + dev.user); if (acc) { acc.lastActiveAt = now; this.kv.put('account:' + dev.user, acc); }
+      }
     } else {
       const users = this.kv.get('users') || {}; // legacy admin-created users; re-read on every hello so `admin add-user` works without a restart
       const stored = Object.hasOwn(users, user) ? users[user] : undefined;
@@ -742,6 +757,39 @@ export class RelayCore {
       this.audit({ ev: 'left_group', linkId: link.id, by: user });
     }
     return true;
+  }
+
+  // Things that age out on a schedule (see relay/retention.js). Cheap, but it lists several prefixes, so at most once an hour.
+  retentionSweep(now) {
+    if (now - this.lastRetentionSweep < 3600000) return;
+    this.lastRetentionSweep = now;
+    const idle = this.config.deviceIdleDays * 86400000;
+    for (const [k, d] of this.kv.list('device:')) if (now - d.lastSeenAt > idle) this.kv.del(k);
+    for (const [k, r] of this.kv.list('report:')) if (now - r.at > REPORT_DAYS * 86400000) this.kv.del(k);
+    const haveDevices = new Set(this.kv.list('device:').map(([, d]) => d.user));
+    const inLinks = new Set(this.links.flatMap(l => l.members.map(m => m.user)));
+    for (const [, acc] of this.kv.list('account:')) {
+      const last = Math.max(acc.lastActiveAt || 0, acc.createdAt || 0);
+      if (!haveDevices.has(acc.name) && !inLinks.has(acc.name) && now - last > ACCOUNT_IDLE_DAYS * 86400000) this.eraseAccount(acc.name, 'idle');
+    }
+  }
+
+  // Removes everything the relay holds about one person. Their messages were never stored, and the audit log ages out by itself.
+  eraseAccount(user, why) {
+    const acc = this.kv.get('account:' + user);
+    for (const link of [...this.links]) for (const mine of link.members.filter(x => x.user === user)) this.leaveLink(user, mine.chat);
+    for (const [k, inv] of this.kv.list('invite:')) {
+      if (inv.user === user) this.kv.del(k);
+      else if (inv.requester && inv.requester.user === user) { inv.requester = null; this.kv.put(k, inv); } // a request that can no longer be approved
+    }
+    for (const prefix of ['device:', 'confirm:']) for (const [k, v] of this.kv.list(prefix)) if (v.user === user) this.kv.del(k);
+    for (const prefix of [`dirinv:${user}:`, `repcount:${user}:`]) for (const [k] of this.kv.list(prefix)) this.kv.del(k);
+    for (const k of ['block:' + user, 'keys:' + user, 'account:' + user]) this.kv.del(k);
+    if (acc && acc.ghId !== undefined) this.kv.del('gh:' + acc.ghId);
+    const users = this.kv.get('users') || {};
+    if (Object.hasOwn(users, user)) { delete users[user]; this.kv.put('users', users); }
+    this.audit({ ev: 'account_deleted', user, why });
+    for (const c of [...this.conns.values()]) if (c.meta.user === user) c.close(4012, 'account deleted');
   }
 
   suspend(user, reason = '') {
@@ -926,6 +974,14 @@ export class RelayCore {
         const mine = this.links.filter(l => l.members.some(x => x.user === user))
           .map(l => ({ id: l.id, createdAt: l.createdAt, members: l.members.map(x => ({ ...x, online: this.online.has(key(x.user, x.chat)) })) }));
         return conn.send({ t: 'links', links: mine });
+      }
+      case 'account_delete': {
+        if (this.needsConfirm(user)) {
+          if (conn.meta.v < 3) return err('upgrade_required', 'update slopstream to delete your account');
+          return this.parkConfirm(conn, { t: 'delete_account' });
+        }
+        for (const c of this.adminConnsOf(user)) c.send({ t: 'account_deleted' });
+        return this.eraseAccount(user, 'requested');
       }
       case 'my_activity': {
         // Your own events from the audit log, so you can see what the relay knows about you. Projected to a fixed few fields:

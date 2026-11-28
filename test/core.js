@@ -616,6 +616,64 @@ function world(env = {}, kv2 = newKv()) {
   check('my_activity respects a shorter period', last(c, 'activity').events.length === 5);
 }
 
+// ---- Phase 2a T8: retention sweeps and account deletion ----
+{
+  const DAY = 86400000;
+  let t = Date.UTC(2026, 10, 1);
+  const kvR = new MemKV({ users: { legacy: sha('tl') } });
+  const mk = (n, id, extra = {}) => { kvR.put('account:' + n, { name: n, ghId: id, ghLogin: n, createdAt: t, lastActiveAt: t, ghCreatedAt: null, ...extra }); kvR.put('gh:' + id, n); };
+  const dev = (n, tok, lastSeenAt = t) => kvR.put('device:' + sha(tok), { id: 'dev-' + n, user: n, label: 'x', createdAt: t, lastSeenAt });
+  mk('idler', 1); dev('idler', 'sst_idler', t);             // device will go idle
+  mk('gone', 2);                                              // no devices, no links, will be abandoned
+  mk('busy', 3); dev('busy', 'sst_busy', t);
+  mk('delme', 4); dev('delme', 'sst_delme', t);
+  mk('friend', 5); dev('friend', 'sst_friend', t);
+  const coreR = new RelayCore({ kv: kvR, config: configFromEnv({ PUBLIC_URL: 'https://r.test', IP_CONN_MAX: '1000' }), now: () => t });
+  kvR.put('links', [{ id: 'R1', members: [{ user: 'delme', chat: 'a' }, { user: 'friend', chat: 'b' }], createdAt: 'x' }, { id: 'R2', members: [{ user: 'busy', chat: 'a' }, { user: 'friend', chat: 'c' }], createdAt: 'x' }]);
+  coreR.links = kvR.get('links');
+  kvR.put('report:old', { id: 'old', by: 'busy', user: 'idler', reason: 'x', at: t - 200 * DAY, sharedLinks: 0 });
+  t += 200 * DAY;
+  kvR.put('report:new', { id: 'new', by: 'busy', user: 'idler', reason: 'x', at: t - 10 * DAY, sharedLinks: 0 });
+  // device idle for 200 days, report is 210 days old; "busy" and "friend" keep using theirs
+  dev('busy', 'sst_busy', t - DAY); dev('friend', 'sst_friend', t - DAY); dev('delme', 'sst_delme', t - DAY);
+  coreR.sweep();
+  check('idle device swept', !kvR.get('device:' + sha('sst_idler')) && !!kvR.get('device:' + sha('sst_busy')));
+  check('old report swept, recent one kept', !kvR.get('report:old') && !!kvR.get('report:new'));
+  check('an account with no devices, links or activity for under a year is kept', !!kvR.get('account:gone') && !!kvR.get('account:idler'));
+  t += 200 * DAY; // now 400 days since "gone" was active
+  dev('busy', 'sst_busy', t - DAY); dev('friend', 'sst_friend', t - DAY); dev('delme', 'sst_delme', t - DAY);
+  coreR.lastRetentionSweep = 0; coreR.sweep();
+  check('abandoned account swept (with its gh: pointer)', !kvR.get('account:gone') && !kvR.get('gh:2') && !kvR.get('account:idler') );
+  check('accounts with a device or a link are kept', !!kvR.get('account:busy') && !!kvR.get('account:friend'));
+
+  // account deletion, on a relay with browser confirmation
+  const coreC = new RelayCore({ kv: kvR, config: configFromEnv({ PUBLIC_URL: 'https://r.test', GITHUB_CLIENT_ID: 'c', GITHUB_CLIENT_SECRET: 's', IP_CONN_MAX: '1000' }), now: () => t });
+  const hi = (u, tok, v = 4) => { const c = new FakeConn(); coreC.openConn(c, { ip: '2.2.2.2' }); coreC.onMessage(c, JSON.stringify({ t: 'hello', v, user: u, token: tok })); return c; };
+  const sayC = (c, o) => coreC.onMessage(c, JSON.stringify(o));
+  const del = hi('delme', 'sst_delme'); const fr = hi('friend', 'sst_friend');
+  sayC(del, { t: 'pair_create', chat: 'a' }); sayC(del, { t: 'block', user: 'someone' });
+  sayC(del, { t: 'account_delete' });
+  const cr = last(del, 'confirm_required');
+  check('account_delete needs browser confirmation', !!cr && cr.action === 'delete' && !!kvR.get('account:delme') && !last(del, 'account_deleted'));
+  const page = await coreC.handleHttp({ method: 'GET', path: '/c/' + cr.id, headers: { cookie: 'ss_web=' + coreC.signSession({ u: 'delme', gh: 4, exp: t + 1e6 }) }, body: '', ip: '' });
+  check('the confirm page says what deleting does', page.status === 200 && /Delete your Slopstream account/.test(page.body) && /can't be undone/.test(page.body));
+  const csrf = kvR.get('confirm:' + cr.id).csrf;
+  const done = await coreC.handleHttp({ method: 'POST', path: '/c/' + cr.id, headers: { cookie: 'ss_web=' + coreC.signSession({ u: 'delme', gh: 4, exp: t + 1e6 }) }, body: `csrf=${csrf}&decision=approve`, ip: '' });
+  const left = [...kvR.m.keys()].filter(k => /delme|^gh:4$/.test(k) || (k.startsWith('device:') && kvR.get(k).user === 'delme'));
+  check('...and after the click it removes everything', done.status === 200 && left.length === 0 && !coreC.links.some(l => l.members.some(m => m.user === 'delme')) && !!last(del, 'account_deleted'), left.join());
+  check('...closing their connections, and ending their links for the friend', del.closed?.c === 4012 && coreC.links.length === 1 && coreC.links[0].id === 'R2');
+  check('...and the audit log records it with the name only', kvR.audit.some(e => e.ev === 'account_deleted' && e.user === 'delme') && !JSON.stringify(kvR.audit.filter(e => e.ev === 'account_deleted')).includes('token'));
+  // denying keeps the account
+  sayC(fr, { t: 'account_delete' }); const cr2 = last(fr, 'confirm_required');
+  const csrf2 = kvR.get('confirm:' + cr2.id).csrf;
+  await coreC.handleHttp({ method: 'POST', path: '/c/' + cr2.id, headers: { cookie: 'ss_web=' + coreC.signSession({ u: 'friend', gh: 5, exp: t + 1e6 }) }, body: `csrf=${csrf2}&decision=deny`, ip: '' });
+  check('cancelling in the browser keeps the account', !!kvR.get('account:friend') && !!last(fr, 'confirm_declined'));
+  // legacy user: no second identity, so no confirmation
+  const leg = hi('legacy', 'tl');
+  sayC(leg, { t: 'account_delete' });
+  check('account_delete for a legacy user works without confirmation', !!last(leg, 'account_deleted') && !(kvR.get('users') || {}).legacy && leg.closed?.c === 4012);
+}
+
 // ---- T2: client version gate ----
 {
   const mkv = (env) => { const k = new MemKV({ users: { alice: sha('ta') } }); const c2 = new RelayCore({ kv: k, config: configFromEnv({ ...env }), now: () => clock }); return { c2, k }; };

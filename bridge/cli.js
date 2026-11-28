@@ -250,6 +250,22 @@ async function main() {
       console.log(r.t === 'paired' ? `Linked: ${v.chat} <-> ${r.members.map(p => `${p.user}/${p.chat}`).join(', ')}` : 'Denied.');
       ws.close(); break;
     }
+    case 'account': {
+      if (rest[0] !== 'delete') die('usage: slopstream account delete');
+      requireHuman('account delete');
+      const cfg = needCfg();
+      console.log(`This permanently deletes @${cfg.user}'s account on ${cfg.relay}: every link ends, every device is logged out, and the relay forgets you. It can't be undone.`);
+      if (!/^yes$/i.test((await ask(`Type your username (${cfg.user}) to confirm: `)).trim() === cfg.user ? 'yes' : '')) die('Not deleted: the name did not match.');
+      const ws = await admin(cfg);
+      ws.send(JSON.stringify({ t: 'account_delete' }));
+      await waitConfirming(ws, cfg, ['account_deleted'], () => true, 'Nothing was deleted. Run: slopstream account delete');
+      console.log(`Your account was deleted from the relay.`);
+      if (/^y(es)?$/i.test((await ask('Also delete the local settings and message history in ' + defaultHome() + '? [y/N] ')).trim())) {
+        deleteSecret(cfg); fs.rmSync(defaultHome(), { recursive: true, force: true });
+        console.log('Deleted. To remove the command too: npm uninstall -g slopstream');
+      } else { deleteSecret(cfg); fs.rmSync(configFile(), { force: true }); console.log('Your login on this machine was removed; your message history is kept (slopstream history --clear deletes it).'); }
+      ws.close(); break;
+    }
     case 'history': {
       const home = defaultHome();
       if (args.includes('--clear')) {
@@ -382,6 +398,7 @@ usage: slopstream <command>
   approve <code> [--yes]             let in someone who used your invite (also later, after you closed link)
   deny <code>                        refuse such a request, or withdraw an invite nobody used
   links                              your links, and who is online in each
+  account delete                     delete your account on the relay and everything it holds about you
   history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]
                                       what you sent and received (local, with text); --relay shows what the relay knows (no text)
   block <user> / unblock <user>      end every link with someone and stop them reaching you (blocks lists them)
