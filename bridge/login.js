@@ -5,7 +5,7 @@ import { loadConfig, saveConfig, DEFAULT_RELAY } from './config.js';
 import { admin } from './net.js';
 import { RelayError } from './errors.js';
 import { httpBase, getJson, postJson } from './http.js';
-import { ensureKeys, keysProblem } from './keys-local.js';
+import { ensureKeys, keysProblem, linkThisDevice } from './keys-local.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -47,7 +47,8 @@ export async function runLogin({ relay } = {}) {
       saveConfig(cfg);
       console.log(`Logged in as ${r.user} on ${relay}`);
       try {
-        const k = await ensureKeys(cfg, ws);
+        let k = await ensureKeys(cfg, ws);
+        if (k.status === 'needs_link') { await linkThisDevice(cfg, ws); console.log('This device is linked: it has your security keys now.'); k = { status: 'ok' }; }
         if (k.status === 'created') console.log('Made this device\'s encryption keys and published your signed device list.');
         const problem = keysProblem(k);
         if (problem) console.log(`\n${problem}`);

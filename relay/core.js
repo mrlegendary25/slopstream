@@ -203,6 +203,7 @@ export class RelayCore {
     for (const [k, inv] of this.kv.list('invite:')) if (inv.exp < now) this.kv.del(k);
     for (const [k, d] of this.kv.list('devauth:')) if (d.exp < now) this.kv.del(k);
     for (const [k, o] of this.kv.list('oauth:')) if (o.exp < now) this.kv.del(k);
+    for (const [k, d] of this.kv.list('devlink:')) if (d.exp < now) this.kv.del(k);
     this.retentionSweep(now);
     const statsKeep = dayOf(now - 90 * 86400000);
     for (const [k] of this.kv.list('stats:')) if (k.slice('stats:'.length) < statsKeep) this.kv.del(k);
@@ -801,7 +802,7 @@ export class RelayCore {
       if (inv.user === user) this.kv.del(k);
       else if (inv.requester && inv.requester.user === user) { inv.requester = null; this.kv.put(k, inv); } // a request that can no longer be approved
     }
-    for (const prefix of ['device:', 'confirm:']) for (const [k, v] of this.kv.list(prefix)) if (v.user === user) this.kv.del(k);
+    for (const prefix of ['device:', 'confirm:', 'devlink:']) for (const [k, v] of this.kv.list(prefix)) if (v.user === user) this.kv.del(k);
     for (const prefix of [`dirinv:${user}:`, `repcount:${user}:`]) for (const [k] of this.kv.list(prefix)) this.kv.del(k);
     for (const k of ['block:' + user, 'keys:' + user, 'account:' + user]) this.kv.del(k);
     if (acc && acc.ghId !== undefined) this.kv.del('gh:' + acc.ghId);
@@ -955,6 +956,37 @@ export class RelayCore {
         }
         this.doDecision(user, m.code, !!m.ok, (o) => conn.send(o));
         return;
+      }
+      case 'device_link_request': {
+        // A new device (logged in, but without the identity key) asks an existing one to add it. The relay only carries the request
+        // and, later, the encrypted identity key; the person compares 20 digits on both screens, so a swapped `pub` is visible.
+        const pub = String(m.pub || ''), label = String(m.label || '');
+        if (!isB64u(pub, 32) || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return err('bad_message', 'invalid device link request');
+        const now = this.now();
+        const mine = this.kv.list('devlink:').filter(([, d]) => d.user === user && d.exp >= now);
+        if (mine.length >= 3) return err('too_many_pending', 'you already have 3 devices waiting to be linked');
+        const id = crypto.randomBytes(12).toString('base64url');
+        this.kv.put('devlink:' + id, { id, user, pub, label: label || 'new device', deviceId: conn.meta.deviceId || null, connId: conn.meta.id, exp: now + 10 * 60 * 1000 });
+        this.audit({ ev: 'device_link_requested', user });
+        conn.send({ t: 'device_link_waiting', id });
+        for (const c of this.adminConnsOf(user)) if (c !== conn) c.send({ t: 'device_link_pending', id, pub, label: label || 'new device', relayDeviceId: conn.meta.deviceId || null });
+        return;
+      }
+      case 'device_link_list': {
+        const now = this.now();
+        const pending = this.kv.list('devlink:').map(([, d]) => d).filter(d => d.user === user && d.exp >= now)
+          .map(d => ({ id: d.id, pub: d.pub, label: d.label, relayDeviceId: d.deviceId, expiresAt: d.exp }));
+        return conn.send({ t: 'device_links', pending });
+      }
+      case 'device_link_complete': {
+        const d = this.kv.get('devlink:' + String(m.id || ''));
+        if (!d || d.user !== user || d.exp < this.now()) return err('not_found', 'that device link request is gone');
+        if (!isB64u(m.enc, 32) || typeof m.ct !== 'string' || !/^[A-Za-z0-9_-]{1,2048}$/.test(m.ct) || !/^[A-Za-z0-9_-]{16}$/.test(String(m.fromKey || ''))) return err('bad_message', 'invalid device link answer');
+        this.kv.del('devlink:' + d.id);
+        const target = this.conns.get(d.connId);
+        this.audit({ ev: 'device_linked', user });
+        if (target && target.meta.authed) target.send({ t: 'device_linked', id: d.id, enc: m.enc, ct: m.ct, fromKey: m.fromKey });
+        return conn.send({ t: 'device_link_done', id: d.id, delivered: !!target });
       }
       case 'keys_publish': return this.keysPublish(conn, m);
       case 'keys_get': return this.keysGet(conn, m);

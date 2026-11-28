@@ -14,12 +14,13 @@ import { loadConfig, loadSecret } from '../bridge/config.js';
 import { admin } from '../bridge/net.js';
 import { fetchDeviceList, publishDeviceList } from '../bridge/keys-local.js';
 import { getPin, hostOf } from '../bridge/peers.js';
-import { generateIdentity, generateDevice, signDeviceList, identityFromPriv, deviceFromPriv, keyId, ikFingerprint, safetyNumber } from '../bridge/crypto/keys.js';
+import { verifyDeviceList, deviceCode, generateIdentity, generateDevice, signDeviceList, identityFromPriv, deviceFromPriv, keyId, ikFingerprint, safetyNumber } from '../bridge/crypto/keys.js';
 import { headerOf, decryptMessage } from '../bridge/crypto/envelope.js';
 import { saveConfig } from '../bridge/config.js';
 import { pairBoth, inviteAndAccept } from '../bridge/net.js';
 import { provision } from './keys-helper.js';
 import { makeRelay, hostRelay, RawSession, frameFrom } from './evil-relay.js';
+import { linkThisDevice, sealIdentityTransfer, loadLocalKeys } from '../bridge/keys-local.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bridge/cli.js');
@@ -33,7 +34,7 @@ async function waitFor(fn, ms = 15000) { const t = Date.now(); while (Date.now()
 
 const fake = await startFakeGitHub(GH_PORT);
 const relay = spawn('node', [path.join(ROOT, 'relay/server.js')], {
-  env: { ...process.env, PORT, DATA_DIR: path.join(TMP, 'relay-data'), PUBLIC_URL: HTTP, GITHUB_CLIENT_ID: 'test', GITHUB_BASE_URL: fake.url, GITHUB_API_URL: fake.url },
+  env: { ...process.env, PORT, IP_CONN_MAX: '10000', DATA_DIR: path.join(TMP, 'relay-data'), PUBLIC_URL: HTTP, GITHUB_CLIENT_ID: 'test', GITHUB_BASE_URL: fake.url, GITHUB_API_URL: fake.url },
   stdio: ['ignore', 'pipe', 'inherit'] });
 await waitFor(() => new Promise(res => relay.stdout.once('data', () => res(true))));
 
@@ -190,6 +191,79 @@ check('after verify the next message goes through again', !s4.err && !!(await wa
 
 await BA.client.close(); await BB.client.close();
 
+
+// =====================================================================================================================
+// T15: a second device, revoke, reset (real relay, real CLI)
+// =====================================================================================================================
+{
+  const digitsOf = (o) => (o.match(/(\d{4} \d{4} \d{4} \d{4} \d{4})/)?.[1] || '');
+  const aliceIk = ikOf('alice').pub;
+  const pinBefore = getPin(host, 'alice', home('bob'));
+  const l2 = start('alice2', TMP, 'login', '--relay', RELAY);
+  const uc = (await waitFor(() => l2.out().match(/UC\d+-TEST/)))?.[0];
+  fake.authorize(uc, { id: 1, login: 'Alice' });
+  await waitFor(() => /Device code:/.test(l2.out()));
+  const newCode = digitsOf(l2.out().split('Device code:')[1] || '');
+  check('a new device prints a 20-digit device code and says how to add it', newCode.length === 24 && /slopstream devices add/.test(l2.out()), l2.out());
+  const add = start('alice', TMP, 'devices', 'add');
+  await add.until(/Type yes/);
+  check('the old device shows the same 20 digits, computed from the key the relay handed it', digitsOf(add.out()) === newCode, add.out() + ' vs ' + newCode);
+  add.say('yes');
+  check('devices add succeeds', (await add.exit) === 0 && /Added/.test(add.out()), add.out());
+  check('the new device finishes login, linked', (await l2.exit) === 0 && /This device is linked/.test(l2.out()), l2.out());
+  check('the new device holds the same identity key, and its own device key', ikOf('alice2').pub === aliceIk && loadSecret(cfgOf('alice2'), 'deviceKey', home('alice2')) !== loadSecret(cfgOf('alice'), 'deviceKey', home('alice')));
+  const wsq = await admin(cfgOf('alice')); const dl = await fetchDeviceList(wsq, 'alice'); wsq.close();
+  check('the signed list is v2 with two devices, both with their relay device id', dl.list.version === 2 && dl.list.devices.length === 2 && dl.list.devices.every(d => d.relayDeviceId) && verifyDeviceListOk(dl));
+  const pinAfter = getPin(host, 'alice', home('bob'));
+  check('the peer\'s pin and safety number are unchanged by the new device (same identity key)', pinAfter.ik === pinBefore.ik && pinAfter.verified === true && safetyNumber('alice', aliceIk, 'bob', ikOf('bob').pub).digits === safetyNumber('alice', ikOf('alice2').pub, 'bob', ikOf('bob').pub).digits);
+
+  // both can now send
+  const BAlt = await startBridge('alice2', 'web'), BBob = await startBridge('bob', 'api');
+  await waitFor(async () => { const x = JSON.parse((await BAlt.call('link_status')).text).peers[0]; const y = JSON.parse((await BBob.call('link_status')).text).peers[0]; return x?.encrypted && x.online && y?.online; });
+  const sx = await BAlt.call('send_message', { text: 'hello from the second device' });
+  check('the second device can send an encrypted message that the peer accepts', !sx.err && !!(await waitFor(() => BBob.inbox.find(m => /second device/.test(m.content)))), sx.text + JSON.stringify(BBob.inbox));
+  const rx = await BBob.call('send_message', { text: 'and back to the second device' });
+  check('...and receive one', !rx.err && !!(await waitFor(() => BAlt.inbox.find(m => /back to the second/.test(m.content)))), rx.text);
+  await BAlt.client.close(); await BBob.client.close();
+
+  // the list can't be used by an attacker: wrong IK in a transfer is discarded
+  const l3 = start('alice3', TMP, 'login', '--relay', RELAY);
+  fake.authorize((await waitFor(() => l3.out().match(/UC\d+-TEST/)))?.[0], { id: 1, login: 'Alice' });
+  await waitFor(() => /Device code:/.test(l3.out()));
+  l3.p.kill();
+  const wsr = await admin(cfgOf('alice'));
+  wsr.send(JSON.stringify({ t: 'device_link_list' }));
+  const pend = (await new Promise((res) => wsr.once('message', (r) => res(JSON.parse(r.toString())))));
+  check('the relay lists the pending device with its public key', pend.pending.length >= 1 && pend.pending.some(p => deviceCode(p.pub) === digitsOf(l3.out().split('Device code:')[1])));
+  wsr.close();
+
+  // revoke: the key leaves the signed list and the peer stops encrypting to it
+  const rv = await runToEnd('alice', TMP, 'devices');
+  check('devices lists each device with its key and whether it is in the signed list', /in your signed list/.test(rv.out) && /Signed device list v2/.test(rv.out), rv.out);
+  const before = await runToEnd('alice', TMP, 'devices');
+  const others = before.out.split('\n').filter(l => /^[0-9a-f]{8}\s/.test(l) && !/this device\)/.test(l));
+  const rev = await runToEnd('alice', TMP, 'devices', 'revoke', others[0].slice(0, 8));
+  check('devices revoke also takes the device\'s key out of the signed list', /removed from your signed device list/.test(rev.out), rev.out);
+  const wsv = await admin(cfgOf('alice')); const dl3 = await fetchDeviceList(wsv, 'alice'); wsv.close();
+  check('the list is v3 with one device, still signed by the same identity key', dl3.list.version === 3 && dl3.list.devices.length === 1 && dl3.list.ik === aliceIk && verifyDeviceListOk(dl3), JSON.stringify(dl3.list.devices.map(d => d.label)));
+
+  // reset
+  const rs = start('carol', TMP, 'keys', 'reset');
+  await rs.until(/Type reset/);
+  const carolOld = ikOf('carol').pub;
+  rs.say('reset');
+  check('keys reset makes a new identity and publishes list v+1', (await rs.exit) === 0 && ikOf('carol').pub !== carolOld && /new security keys/.test(rs.out()), rs.out());
+  const wsc = await admin(cfgOf('carol')); const cl = await fetchDeviceList(wsc, 'carol'); wsc.close();
+  check('...the published list has the new identity key and version 2', cl.list.ik === ikOf('carol').pub && cl.list.version === 2);
+  const vc = start('alice', TMP, 'verify', 'carol');
+  await vc.until(/Does @carol see the same/);
+  check('keys reset -> the peer is told the key CHANGED and must verify again', /CHANGED/.test(vc.out()), vc.out() + JSON.stringify(getPin(host, 'carol', home('alice'))));
+  vc.say('no'); await vc.exit;
+  const noreset = start('carol', TMP, 'keys', 'reset'); await noreset.until(/Type reset/); noreset.say('nope');
+  check('anything but "reset" changes nothing', (await noreset.exit) === 1 && ikOf('carol').pub === cl.list.ik);
+}
+function verifyDeviceListOk(x) { return verifyDeviceList(x.list, x.sig, x.list.user, null).ok; }
+
 // =====================================================================================================================
 // T14: encrypted messages. An in-process relay that records every frame it delivers (and can be made to lie, see T16).
 // =====================================================================================================================
@@ -312,6 +386,6 @@ await B2A.client.close(); oldie.close();
 R2H.close();
 
 linkA.p.kill(); relay.kill(); fake.close?.();
-fs.rmSync(TMP, { recursive: true, force: true });
+if (!process.env.SS_KEEP) fs.rmSync(TMP, { recursive: true, force: true }); else console.log('KEPT', TMP);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -15,10 +15,10 @@ import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
 import { runDoctor } from './doctor.js';
 import { readLog, formatEntry, parseSince, clearLogs, logFiles } from './history.js';
-import { ensureKeys, keysProblem, loadLocalKeys, fetchDeviceList } from './keys-local.js';
+import { ensureKeys, keysProblem, loadLocalKeys, fetchDeviceList, linkThisDevice, approveDeviceLink, removeFromDeviceList, buildDeviceList, deviceEntry, deviceLabel, saveLocalKeys, publishDeviceList } from './keys-local.js';
 import { newInviteSecret, fragmentFor, saveInviteSecret, deleteInviteSecret, sweepInviteSecrets, parseInvite, verifyJoiner } from './verified.js';
 import { getPin, pin as setPin, markVerified, repin, hostOf } from './peers.js';
-import { verifyDeviceList, ikFingerprint, safetyNumber, joinProof } from './crypto/keys.js';
+import { verifyDeviceList, ikFingerprint, safetyNumber, joinProof, deviceCode, generateIdentity, generateDevice, keyId } from './crypto/keys.js';
 import { demoUp, demoStatus, demoPeer, demoDown } from './demo.js';
 
 const args = process.argv.slice(2);
@@ -78,7 +78,7 @@ async function browserConfirms(cfg) {
 
 // Like nextMsg, but if the relay parks the request until the person confirms in the browser, show the link and keep waiting.
 // `retryHint` says what to run when the confirmation expires before anyone clicked.
-async function waitConfirming(ws, cfg, types, mine, retryHint, firstTimeout = 0) {
+async function waitConfirming(ws, cfg, types, mine, retryHint, firstTimeout = 0, what = 'linked') {
   let timeout = firstTimeout;
   for (;;) {
     const m = await nextMsg(ws, [...types, 'confirm_required', 'confirm_expired', 'confirm_declined'], timeout, mine);
@@ -87,8 +87,8 @@ async function waitConfirming(ws, cfg, types, mine, retryHint, firstTimeout = 0)
       openBrowser(m.url, { allowOrigin: httpBase(cfg.relay) });
       timeout = 0; continue;
     }
-    if (m.t === 'confirm_expired') die(`The confirmation expired. Nothing was linked.\n  → ${retryHint}`);
-    if (m.t === 'confirm_declined') die('You declined in the browser. Nothing was linked.');
+    if (m.t === 'confirm_expired') die(`The confirmation expired. Nothing was ${what}.\n  → ${retryHint}`);
+    if (m.t === 'confirm_declined') die(`You declined in the browser. Nothing was ${what}.`);
     return m;
   }
 }
@@ -104,7 +104,11 @@ async function needRelayProtocol(cfg, min, what) {
 // A human command's connection, with this device's keys checked first (made on the very first run). Stops with the reason if they're not usable.
 async function adminKeyed(cfg) {
   const ws = await admin(cfg);
-  const r = await ensureKeys(cfg, ws);
+  let r = await ensureKeys(cfg, ws);
+  if (r.status === 'needs_link') {
+    try { r = { status: (await linkThisDevice(cfg, ws)).status }; console.log('This device is linked: it has your security keys now.'); }
+    catch (e) { ws.close(); die(e.message); }
+  }
   const problem = keysProblem(r);
   if (problem) { ws.close(); die(problem); }
   if (r.status === 'created') console.log('Made this device\'s encryption keys and published your signed device list.');
@@ -222,6 +226,20 @@ async function main() {
     }
     case 'devices': {
       const cfg = needCfg(); const ws = await adminKeyed(cfg);
+      if (rest[0] === 'add') {
+        requireHuman('devices add');
+        ws.send(JSON.stringify({ t: 'device_link_list' }));
+        const { pending } = await nextMsg(ws, ['device_links'], 5000);
+        if (!pending.length) { ws.close(); die('No device is waiting to be added. On the new device, run: slopstream login   (or any slopstream command)'); }
+        for (const p of pending) {
+          console.log(`\nA device wants to be added to your account: ${p.label}\nDevice code (computed here from its key):  ${deviceCode(p.pub)}`);
+          const a = (await ask('Do these 20 digits match the other screen? Type yes: ')).trim();
+          if (!/^yes$/i.test(a)) { console.log('Skipped. If the digits differ, someone may be interfering: do not add it.'); continue; }
+          try { await approveDeviceLink(cfg, ws, p); console.log(`Added ${p.label}. It has your security keys now.`); }
+          catch (e) { ws.close(); die(e.message); }
+        }
+        ws.close(); break;
+      }
       if (rest[0] === 'revoke') {
         if (!rest[1]) die('usage: slopstream devices revoke <id-prefix>');
         ws.send(JSON.stringify({ t: 'device_list' }));
@@ -231,12 +249,39 @@ async function main() {
         ws.send(JSON.stringify({ t: 'device_revoke', id: hits[0].id }));
         await nextMsg(ws, ['device_revoked'], 5000);
         console.log(`Revoked ${hits[0].label} (${hits[0].id.slice(0, 8)}).`);
+        const res = await removeFromDeviceList(cfg, ws, hits[0].id);
+        console.log({ updated: 'Its encryption key was removed from your signed device list, so peers stop encrypting to it.',
+          absent: 'It had no key in your signed device list.',
+          no_identity_key: 'This device has no identity key, so your signed device list was not updated. Run this on a device that has one to remove its key.',
+          last_device: 'Its key is the only one in your signed device list, so the list was left as it is.' }[res]);
       } else {
         ws.send(JSON.stringify({ t: 'device_list' }));
         const { devices } = await nextMsg(ws, ['devices'], 5000);
+        const signed = await fetchDeviceList(ws, cfg.user);
+        const mineKey = loadLocalKeys(cfg).dk?.keyId;
         if (!devices.length) console.log('(no devices; this login uses a legacy token)');
-        for (const d of devices) console.log(`${d.id.slice(0, 8)}  ${d.label.padEnd(30)}  last seen ${new Date(d.lastSeenAt).toLocaleString()}${d.current ? '  (this device)' : ''}`);
+        for (const d of devices) {
+          const e = signed?.list.devices.find(x => x.relayDeviceId === d.id);
+          console.log(`${d.id.slice(0, 8)}  ${d.label.padEnd(30)}  last seen ${new Date(d.lastSeenAt).toLocaleString()}${d.current ? '  (this device)' : ''}${e ? `  key ${e.keyId}${e.keyId === mineKey ? ' (this device\'s key)' : ''}, in your signed list` : '  no key in your signed list'}`);
+        }
+        if (signed) console.log(`\nSigned device list v${signed.list.version}: ${signed.list.devices.map(d => `${d.label} [${d.keyId}]`).join(', ')}`);
       }
+      ws.close(); break;
+    }
+    case 'keys': {
+      if (rest[0] !== 'reset') die('usage: slopstream keys reset');
+      requireHuman('keys reset');
+      const cfg = needCfg();
+      console.log(`This makes new security keys for @${cfg.user}. Everyone you are linked with will see a key-change warning and must run "slopstream verify" before messages with you flow again. Your other devices will need to be linked again. Use it only if you lost every device that has your keys.`);
+      if (!/^reset$/.test((await ask('Type reset to continue: ')).trim())) die('Not reset.');
+      const ws = await admin(cfg);
+      const cur = ws.welcome?.protocol >= 5 ? await fetchDeviceList(ws, cfg.user) : die('This relay does not support security keys.');
+      const ik = generateIdentity(), dk = generateDevice(); dk.keyId = keyId(dk.pub);
+      const signed = buildDeviceList({ user: cfg.user, ik, version: (cur?.list.version || 0) + 1, devices: [deviceEntry(dk, deviceLabel(), cfg.deviceId)] });
+      ws.send(JSON.stringify({ t: 'keys_publish', ...signed }));
+      await waitConfirming(ws, cfg, ['keys_published'], () => true, 'Nothing was changed. Run: slopstream keys reset', 0, 'changed');
+      saveLocalKeys(cfg, { ik, dk });
+      console.log('Done. You have new security keys. Tell the people you are linked with to run: slopstream verify ' + cfg.user);
       ws.close(); break;
     }
     case 'logout': {
@@ -489,7 +534,8 @@ usage: slopstream <command>
   init <chat> [--agent claude|codex] (in a project folder) re-wire this folder for Claude Code or Codex
   doctor [--chat <label>] [--json]   check every step (login, relay, this folder, link) and print the fix for each problem
   login [--relay <url>]              log in with GitHub (once per machine)
-  devices [revoke <id>]              list (or revoke) the devices logged in as you
+  devices [add|revoke <id>]          list the devices logged in as you; add a new one (compare 20 digits) or revoke one
+  keys reset                         last resort: make new security keys (everyone you're linked with must verify you again)
   logout                             revoke this device and forget the login
   setup <relay-url> <user> <token>   self-hosted relay without GitHub: save the token its admin gave you
   demo up|status|peer|down           test everything on THIS machine alone (see docs/testing.md)`);
