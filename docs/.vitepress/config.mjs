@@ -39,6 +39,7 @@ export default defineConfig({
         items: [
           { text: 'Self-hosting', link: '/self-hosting' },
           { text: 'Testing', link: '/testing' },
+          { text: 'Answering by itself', link: '/autonomy' },
           { text: 'Security', link: '/security' },
           { text: 'Encryption design', link: '/encryption' },
           { text: 'What is stored', link: '/data' },

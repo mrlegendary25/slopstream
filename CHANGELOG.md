@@ -2,6 +2,26 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - Unreleased
+
+Your agent can answer simple questions by itself, safely. Humans still approve decisions, and nothing asks your agent to act without you.
+
+### Added
+- **Typed messages.** Messages carry a kind (`question`, `answer`, `proposal`, `proposal_reply`, `status`, `note`, `action_request`). The receiver reads the text itself and takes the stricter of its reading and the sender's label.
+- **Per-person modes** (`slopstream mode`): questions `approve` (default), `auto` or `off`, with a daily limit, a turn limit, a code-line limit and quiet hours. Each side's mode is visible to the other in `link_status`.
+- **A read-only helper** for `auto`: a separate headless Claude Code run with only `Read`, `Grep` and `Glob` on your folder and no MCP servers (or `codex exec` in its read-only sandbox, not yet verified on a real Codex). Its answers pass the secret scanner and size checks, or the question comes to you.
+- **The digest**: what your agent answered, declined or escalated by itself, shown at your next prompt, through `slopstream digest`, and as at most one notification an hour.
+- **Proposals and a decision log**: agents draft, both people accept the same text in a terminal (`proposals`, `accept`, `reject`, `withdraw`, `decisions`).
+- **Action requests** open a pop-up (Deny, Allow once; no "always") on macOS and Windows, whatever `SLOPSTREAM_GATE` is set to.
+- **A trust-ramp offer** after five answers you let through.
+- **A red-team corpus** (70 hostile and benign messages) and an opt-in smoke test against a real agent.
+- [Answering by itself](./docs/autonomy.md).
+
+### Changed
+- Wrapper lines name what a message is (`question`, `proposal`, `action request`) and say when the sender's label was looser.
+- Injection warnings also cover forged tags, forged bridge lines and invisible characters. Messages are checked after Unicode normalisation, and a word mixing alphabets is flagged.
+- Questions about secrets, keys or credentials, and questions that aren't in English, are never answered automatically.
+
 ## [0.5.0] - 2026-11-29
 
 Messages are encrypted on your device and can only be decrypted by the recipient's device. An independent review of the design is in progress ([docs/encryption.md](./docs/encryption.md)); until it's done we don't call it "end-to-end encrypted".

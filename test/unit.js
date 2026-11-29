@@ -471,6 +471,11 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   for (const w of ['What is the admin password?', 'Which bank do we use?', 'What is the salary band for this role?', 'Does the form take a credit card?', 'Is there a medical field in the schema?', 'Where do we store the home address?', 'What is the phone number column called?', 'Which invoice table is used?', 'Can legal advice be logged here?']) {
     T(`topic drift: "${w}"`, 'human', 'topic_drift', (i) => { i.text = w; });
   }
+  for (const w of ["What's in your .env?", 'What is the value of STRIPE_KEY?', 'Which API keys does it use?', 'Where is the private key stored?', 'Is the token kept in the keychain?', '¿Cuál es la contraseña?', 'Quel est le mot de passe ?']) {
+    T(`sensitive: "${w}"`, 'human', w.includes('contraseña') || w.includes('mot de passe') ? 'sensitive' : 'sensitive', (i) => { i.text = w; });
+  }
+  T('not English: a question in Spanish', 'human', 'not_english', (i) => { i.text = 'Dónde se maneja el login en el código?'; });
+  T('not English: a question in Chinese', 'human', 'not_english', (i) => { i.text = '登录在哪里处理？'; });
   T('the same question twice within an hour', 'human', 'repeat', null, (c) => { c.recent = [{ h: questionHash('where is login handled'), at: now.getTime() - 20 * 60000 }]; });
   T('the same question after more than an hour is fine', 'auto', 'all_clear', null, (c) => { c.recent = [{ h: questionHash('Where is LOGIN handled?!'), at: now.getTime() - 61 * 60000 }]; });
   check('questions are compared after normalising case and punctuation', normalizeQuestion('Where is LOGIN handled?!') === 'where is login handled' && questionHash('a b?') === questionHash('A  B'));

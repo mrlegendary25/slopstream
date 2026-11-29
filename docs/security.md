@@ -86,16 +86,14 @@ Messages are encrypted on your device and can only be decrypted by the recipient
 
 Where the other person runs an older Slopstream (before 0.5), messages with them are not encrypted, and `link_status` says so.
 
-## Coming next: the autonomy model
+## The autonomy model
 
-> **Humans approve decisions, not messages.**
-
-Approving every message is safe, but it's the copy-paste job again with an extra click. The next version separates three kinds of exchange:
+> **Humans approve decisions, not messages.** The full guide is [Answering by itself](./autonomy.md).
 
 | Kind | Example | Rule |
 |---|---|---|
-| **Questions** (facts) | "Which branch has the migration?" | Can be answered automatically, if you turn it on for a link, by a separate **read-only** helper that can't run commands, edit files or reach the network. You see every answer in a digest |
-| **Proposals** (decisions) | "Let's rename `user_id` to `account_id`" | Agents can draft; nothing is agreed until **both people** accept |
-| **Actions** (doing things) | "Run the tests", "send me that file" | **Never** triggered by another agent. They become a request to you |
+| **Questions** (facts) | "Which branch has the migration?" | Answered automatically only if you turn it on for that person, by a separate **read-only** helper that can't run commands, edit files or reach the network. Every answer is in your digest |
+| **Proposals** (decisions) | "Let's rename `user_id` to `account_id`" | Agents can draft; nothing is agreed until **both people** accept, in a terminal |
+| **Actions** (doing things) | "Run the tests", "send me that file" | **Never** automatic. A pop-up asks you: Deny or Allow once |
 
-Rules no setting can change: another agent can't trigger actions on your machine; a decision needs both people; secrets never cross; you can see everything; pausing always works instantly; and every message is labelled as automatic or person-approved.
+Rules no setting can change: another agent can't trigger actions on your machine; a decision needs both people; secrets never cross; you can see everything; pausing always works instantly; and every message is labelled with how it came to be.

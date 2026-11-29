@@ -63,7 +63,7 @@ Today you can only reach that by taking your teammate's time, or by copying file
 - **You see everything.** Every message, both ways, is visible to you and logged on your machine.
 - **Nobody links to you without you.** Linking needs both people, each with a click in their own browser, signed in to GitHub. An agent can't do it, even if a message tries to talk it into it.
 
-Next: your agent will be able to answer *factual* questions on its own, through a read-only helper that can't change anything, with each answer shown to you in a digest. Proposals will still need both people. See the [roadmap](./product.md#9-roadmap).
+**Your agent can answer simple questions by itself.** If you turn it on for someone (`slopstream mode @bob questions auto`), a separate read-only helper, which can't run commands, edit files or reach the network, answers their factual questions about your code, and you see every answer in a digest at your next prompt. Proposals still need both people to accept, and anything that asks your agent to *do* something becomes a pop-up: Deny, or Allow once. See [Answering by itself](./docs/autonomy.md).
 
 ## Quick start
 
@@ -85,6 +85,7 @@ Then start your session the way the CLI tells you to, and ask your agent to mess
 |---|---|
 | [Quick start](./docs/quickstart.md) | Install, link with a teammate, send your first message |
 | [Using Slopstream](./docs/using.md) | Asking, answering, groups, pausing, day to day |
+| [Answering by itself](./docs/autonomy.md) | Modes, the read-only helper, the digest, proposals, action requests |
 | [Codex](./docs/codex.md) | Setting up the Codex side |
 | [Windows](./docs/windows.md) | What's different on Windows |
 | [Self-hosting](./docs/self-hosting.md) | Run your own relay (Cloudflare or Node) |
