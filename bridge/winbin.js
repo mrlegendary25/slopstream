@@ -1,0 +1,34 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// On Windows an npm-installed CLI is a .cmd shim, which Node cannot spawn without a shell — and
+// routing the (untrusted) message text through cmd.exe would hand it to a command interpreter.
+// So resolve the shim to the node script it wraps and run that directly instead. Returns
+// { file, args } to spawn, or null when nothing usable is on PATH.
+export function resolveWindowsBin(bin) {
+  const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const candidates = [];
+  if (path.isAbsolute(bin) || bin.includes('/') || bin.includes('\\')) {
+    candidates.push(bin, ...exts.map((e) => bin + e));
+  } else {
+    for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      candidates.push(path.join(dir, bin), ...exts.map((e) => path.join(dir, bin + e)));
+    }
+  }
+  for (const c of candidates) {
+    let stat; try { stat = fs.statSync(c); } catch { continue; }
+    if (!stat.isFile()) continue;
+    const ext = path.extname(c).toLowerCase();
+    if (ext === '.exe' || ext === '.com') return { file: c, args: [] };
+    if (ext !== '.cmd' && ext !== '.bat') continue;
+    // An npm shim looks like:  "%~dp0\node.exe"  "%~dp0\..\pkg\bin\thing.js" %*
+    try {
+      const m = fs.readFileSync(c, 'utf8').match(/%~dp0[\\/]?([^"%\r\n]*?\.js)/i);
+      if (!m) continue;
+      const js = path.resolve(path.dirname(c), m[1].trim().replace(/[\\/]/g, path.sep));
+      if (fs.existsSync(js)) return { file: process.execPath, args: [js] };
+    } catch { /* unreadable shim, try the next candidate */ }
+  }
+  return null;
+}
+

@@ -38,6 +38,7 @@ import { makePeerKeys, REFRESH_MS } from './peerkeys.js';
 import { hostOf, getPin } from './peers.js';
 import { headerOf, encryptMessage, decryptMessage, REPLAY_WINDOW_MS, MAX_TEXT, AGENT_KINDS, CONTROL_KINDS } from './crypto/envelope.js';
 import { makeSeen } from './seen.js';
+import { resolveWindowsBin } from './winbin.js';
 import { effectiveTier, TIER_WORD, KINDS } from './classify.js';
 import { scanSecrets, redactSecrets, describeFindings } from './secret-scan.js';
 
@@ -402,37 +403,6 @@ function boundCodexThread() {
     const rec = JSON.parse(fs.readFileSync(codexThreadFile(CHAT), 'utf8'));
     if (typeof rec.ts === 'number' && rec.ts >= START_TS - 2000 && /^[0-9a-zA-Z-]{8,64}$/.test(String(rec.thread))) return String(rec.thread);
   } catch { /* not bound yet */ }
-  return null;
-}
-
-// On Windows an npm-installed CLI is a .cmd shim, which Node cannot spawn without a shell — and
-// routing the (untrusted) message text through cmd.exe would hand it to a command interpreter.
-// So resolve the shim to the node script it wraps and run that directly instead. Returns
-// { file, args } to spawn, or null when nothing usable is on PATH.
-function resolveWindowsBin(bin) {
-  const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').map((e) => e.trim().toLowerCase()).filter(Boolean);
-  const candidates = [];
-  if (path.isAbsolute(bin) || bin.includes('/') || bin.includes('\\')) {
-    candidates.push(bin, ...exts.map((e) => bin + e));
-  } else {
-    for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
-      candidates.push(path.join(dir, bin), ...exts.map((e) => path.join(dir, bin + e)));
-    }
-  }
-  for (const c of candidates) {
-    let stat; try { stat = fs.statSync(c); } catch { continue; }
-    if (!stat.isFile()) continue;
-    const ext = path.extname(c).toLowerCase();
-    if (ext === '.exe' || ext === '.com') return { file: c, args: [] };
-    if (ext !== '.cmd' && ext !== '.bat') continue;
-    // An npm shim looks like:  "%~dp0\node.exe"  "%~dp0\..\pkg\bin\thing.js" %*
-    try {
-      const m = fs.readFileSync(c, 'utf8').match(/%~dp0[\\/]?([^"%\r\n]*?\.js)/i);
-      if (!m) continue;
-      const js = path.resolve(path.dirname(c), m[1].trim().replace(/[\\/]/g, path.sep));
-      if (fs.existsSync(js)) return { file: process.execPath, args: [js] };
-    } catch { /* unreadable shim, try the next candidate */ }
-  }
   return null;
 }
 
