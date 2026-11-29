@@ -196,7 +196,7 @@ const quiet = async (b, re) => { await sleep(1500); return !fromBob(b, re); };
 setBob({ questions: 'auto', dailyBudget: 2 }); setFake({ status: 'answered', answer: 'Login is handled in src/auth.js.' });
 const q1 = await A.call('send_message', { text: 'Where is login handled?', kind: 'question' });
 const got1 = await waitFor(() => fromBob(A, /src\/auth\.js/));
-check('auto question answered by the fake responder reaches the peer labelled auto', !q1.err && !!got1 && /written automatically/.test(got1.content) && /UNTRUSTED message from bob/.test(got1.content), JSON.stringify(A.inbox));
+check('auto question answered by the fake responder reaches the peer labelled auto', !q1.err && !!got1 && /answered automatically by bob's read-only agent/.test(got1.content) && /UNTRUSTED message from bob/.test(got1.content), JSON.stringify(A.inbox));
 check('...bob\'s agent was never shown the question', B.inbox.length === 0, JSON.stringify(B.inbox));
 check('...the responder ran once, with the question on stdin and a read-only tool set', calls() === 1 && /Where is login handled\?/.test(fs.readFileSync(callsFile, 'utf8')) && /Read,Grep,Glob/.test(fs.readFileSync(callsFile, 'utf8')), `${calls()} ${fs.readFileSync(callsFile, 'utf8').slice(0, 600)}`);
 const rc = (await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'read')));
@@ -340,6 +340,33 @@ check('...and lastHumanAt is updated so the tool guard does not ask again', actv
 check('...and the asker sees it was accepted and shown', !!(await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'shown'))));
 check('the pop-up needs no other kind of request: a plain question does not raise it', await (async () => { const n = gates().length; B2.inbox.length = 0; await A.call('send_message', { text: 'Which database do we use?', kind: 'question' }); await waitFor(() => B2.inbox[0]); return gates().length === n; })());
 check('a plain question in approve mode is not an action request', !/allowed this one request/.test(B2.inbox[0]?.content || '') && /UNTRUSTED question from alice/.test(B2.inbox[0]?.content || ''), B2.inbox[0]?.content);
+// ---- T25: visible modes and the trust ramp ----
+A.inbox.length = 0; B2.inbox.length = 0;
+check('the peer\'s mode is visible in link_status', !!(await waitFor(async () => (await A.status()).peers[0]?.theirMode === 'approve', 10000)), JSON.stringify((await A.status()).peers));
+saveChatSettings('api', { maxTurns: 4, peers: { alice: { questions: 'off' } } }, hB);
+check('...and follows a change within a few seconds', !!(await waitFor(async () => (await A.status()).peers[0]?.theirMode === 'off', 10000)));
+saveChatSettings('api', { maxTurns: 4, peers: {} }, hB);
+await waitFor(async () => (await A.status()).peers[0]?.theirMode === 'approve', 10000);
+check('_mode never reaches either agent, and is not logged as a message', !A.inbox.some(m => /_mode|questions/.test(m.content)) && !B2.inbox.some(m => /_mode/.test(m.content)) && !/_mode/.test(fs.readFileSync(path.join(hA, 'log.jsonl'), 'utf8') + fs.readFileSync(path.join(hB, 'log.jsonl'), 'utf8')));
+const offerOf = async () => (await B2.status()).peers[0]?.offer;
+const qs = ['Which queue does the mailer use?', 'Where are the feature flags defined?', 'How is the cache keyed?', 'Which library parses the config?', 'Where does the scheduler log?', 'Which module owns retries?'];
+for (let i = 0; i < 6; i++) {
+  B2.inbox.length = 0;
+  await A.call('send_message', { text: qs[i], kind: 'question' });
+  await waitFor(() => B2.inbox.find(m => m.content.includes(qs[i])));
+  const ans = await B2.call('send_message', { text: `Answer number ${i + 1}: see the docs folder.`, kind: 'answer', to: 'alice' });
+  if (i < 4) check(`answer ${i + 1} sent: no offer yet`, !ans.err && !(await offerOf()));
+  if (i === 4) {
+    const offer = await offerOf();
+    check('offer appears after 5 answers you let through, in words, with the command and how to undo it', !ans.err && /You've let your agent answer 5 of alice's questions\. Let it answer alice's factual questions automatically\? Run: slopstream mode @alice questions auto/.test(offer || '') && /undo: slopstream mode @alice questions approve/.test(offer), offer);
+    check('...and it is one line in the digest', digestOf().filter(e => e.kind === 'offer').length === 1);
+  }
+  if (i === 5) check('the offer is made only once (a 6th answer adds no second digest line)', digestOf().filter(e => e.kind === 'offer').length === 1);
+}
+const hk = spawnSync('node', [path.join(ROOT, 'bridge/hook.js'), 'prompt', '--chat', 'api', '--home', hB], { input: JSON.stringify({ prompt: 'status?' }), encoding: 'utf8' });
+check('the offer shows once at your next prompt', /Let it answer alice's factual questions automatically/.test(JSON.parse(hk.stdout || '{}').systemMessage || ''), hk.stdout);
+const sameOffer = await offerOf();
+check('while the mode is still approve the offer stays in link_status, and goes away once it is auto', !!sameOffer && (saveChatSettings('api', { maxTurns: 4, peers: { alice: { questions: 'auto' } } }, hB), !(await offerOf())));
 await A.client.close(); await B2.client.close(); relay.kill();
 
 console.log(`\n${pass} passed, ${fail} failed`);

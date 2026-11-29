@@ -51,6 +51,7 @@ export function formatDigest(entries, { proposalsWaiting = 0 } = {}) {
   }
   if (declined.length) lines.push(`Declined ${declined.length} question${declined.length > 1 ? 's' : ''} from ${peers(declined)} (questions are off for them).`);
   if (denied.length) lines.push(`You denied ${denied.length} action request${denied.length > 1 ? 's' : ''} from ${peers(denied)}. Nothing was done.`);
+  for (const e of by('offer')) lines.push(e.a);
   if (escalated.length) lines.push(`${escalated.length} question${escalated.length > 1 ? 's' : ''} from ${peers(escalated)} could not be answered automatically and ${escalated.length > 1 ? 'were' : 'was'} shown to you.`);
   if (proposalsWaiting) lines.push(`${proposalsWaiting} proposal${proposalsWaiting > 1 ? 's are' : ' is'} waiting for you: slopstream proposals`);
   return lines.join('\n');
@@ -58,13 +59,15 @@ export function formatDigest(entries, { proposalsWaiting = 0 } = {}) {
 
 // ---- counters and recent questions ----
 const today = (now) => new Date(now).toISOString().slice(0, 10);
-const blank = (now) => ({ day: today(now), counts: {}, recent: {}, lastNotifyAt: 0 });
+const blank = (now) => ({ day: today(now), counts: {}, recent: {}, lastNotifyAt: 0, answers: {}, offered: {} });
 export function readState(chat, home = defaultHome(), now = Date.now()) {
   const st = blank(now);
   if (!ok(chat)) return st;
   let raw; try { raw = JSON.parse(fs.readFileSync(file(chat, 'state.json', home), 'utf8')); } catch { return st; }
   if (!raw || typeof raw !== 'object') return st;
   if (Number.isFinite(raw.lastNotifyAt)) st.lastNotifyAt = raw.lastNotifyAt;
+  if (raw.answers && typeof raw.answers === 'object') for (const [p, n] of Object.entries(raw.answers)) if (SAFE.test(p) && Number.isInteger(n) && n >= 0) st.answers[p] = n; // answers you let through, ever (the trust ramp)
+  if (raw.offered && typeof raw.offered === 'object') for (const [p, v] of Object.entries(raw.offered)) if (SAFE.test(p) && v === true) st.offered[p] = true;
   if (raw.recent && typeof raw.recent === 'object') for (const [p, arr] of Object.entries(raw.recent)) if (SAFE.test(p) && Array.isArray(arr)) st.recent[p] = arr.filter((r) => r && typeof r.h === 'string' && Number.isFinite(r.at) && now - r.at < 3600000).slice(-50);
   if (raw.day === st.day && raw.counts && typeof raw.counts === 'object') for (const [p, n] of Object.entries(raw.counts)) if (SAFE.test(p) && Number.isInteger(n) && n >= 0) st.counts[p] = n;
   return st; // a new day starts the counts again

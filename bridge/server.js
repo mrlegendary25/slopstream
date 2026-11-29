@@ -32,7 +32,7 @@ import { VERSION } from './version.js';
 import { sanitize, frameBody } from './inbound.js';
 import { detectInjection, flagLine } from './injection.js';
 import { readActivity, writeActivity, turnCount, nextHop } from './activity.js';
-import { loadChatSettings, modeFor } from './chat-settings.js';
+import { loadChatSettings, modeFor, QUESTION_MODES } from './chat-settings.js';
 import { loadDeviceKey } from './keys-local.js';
 import { makePeerKeys, REFRESH_MS } from './peerkeys.js';
 import { hostOf, getPin } from './peers.js';
@@ -61,7 +61,7 @@ const err = (...a) => console.error('[slopstream]', ...a);
 const DEVICE_KEY = cfg && cfg.token ? loadDeviceKey(cfg) : null;
 const REQUIRE_E2E = ['1', 'true', 'on'].includes(String(process.env.SLOPSTREAM_REQUIRE_E2E || '').toLowerCase()); // never send or accept plaintext
 const seen = makeSeen({ chat: CHAT, home: defaultHome() });
-const state = { relayProtocol: 0, ws: null, linkId: null, peers: [], connected: false, fatal: null, inbox: [], receipts: new Map() }; // receipts: msg id -> { id, to, status, at }
+const state = { theirModes: new Map(), relayProtocol: 0, ws: null, linkId: null, peers: [], connected: false, fatal: null, inbox: [], receipts: new Map() }; // receipts: msg id -> { id, to, status, at }
 // One entry per message, holding its latest status. It only moves forward; 'declined' is final.
 const RANK = { delivered: 1, accepted: 2, inbox: 3, shown: 4, read: 5 };
 const FINAL = new Set(['declined', 'failed']); // nothing moves a message on from these
@@ -190,7 +190,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       peers: state.peers.map(p => {
         const ks = peerKeys?.peek(p.user); const pin = cfg ? getPin(hostOf(cfg.relay), p.user, defaultHome()) : null;
         return { user: p.user, chat: p.chat, online: p.online, agent: p.agent,
-          encrypted: !!DEVICE_KEY && ks?.status === 'ok', verified: !!pin?.verified && !pin?.changed, keyChanged: ks?.status === 'blocked' || !!pin?.changed, mode: modeFor(loadChatSettings(CHAT), p.user) };
+          encrypted: !!DEVICE_KEY && ks?.status === 'ok', verified: !!pin?.verified && !pin?.changed, keyChanged: ks?.status === 'blocked' || !!pin?.changed, mode: modeFor(loadChatSettings(CHAT), p.user), theirMode: state.theirModes.get(p.user) || null, ...offerFor(p.user) };
       }),
       // Convenience fields for the common 2-person case; with >1 peer, use `peers` and pass "to" on send_message.
       linkedTo: state.peers[0] ? { user: state.peers[0].user, chat: state.peers[0].chat } : null,
@@ -293,6 +293,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
     if (sent.refuse) return text(`Not sent: ${sent.refuse}`, true);
     const { result, plainNote } = sent; target = sent.target;
     logLine({ dir: 'out', to: target.user, id, thread: contextId, delivered: result.delivered, reason: result.reason, text: redactSecrets(body) });
+    if (result.delivered && kind === 'answer' && modeFor(loadChatSettings(CHAT), target.user).questions === 'approve') trustRamp(target.user);
     if (result.delivered && kind === 'proposal') applyEvent(CHAT, id, { type: 'propose', id, by: cfg.user, peer: target.user, me: cfg.user, text: body, at: Date.now() });
     if (result.delivered && kind === 'proposal_reply') { applyEvent(CHAT, String(args.proposal_id), { type: 'reply', by: cfg.user, text: body, at: Date.now() }); summarizeIfLimit(String(args.proposal_id), target.user); }
     if (result.delivered) {
@@ -410,7 +411,7 @@ function explainNack(reason, peer) {
 // The sender's own claim about how the message came to be (decision E10). Shown to the reader as a claim, never as proof.
 function labelPhrase(meta, from) {
   if (!meta || typeof meta !== 'object') return '';
-  if (meta.label === 'auto') return 'written automatically';
+  if (meta.label === 'auto') return `answered automatically by ${from}'s read-only agent`;
   if (meta.label === 'human-approved') return `approved by ${from} in a pop-up`;
   if (meta.label === 'agent') return 'sent by their agent';
   return '';
@@ -496,6 +497,44 @@ async function autoAnswer({ from, id, thread, contextId, rawText, inHop, mode })
   return { done: true };
 }
 
+// ---- trust ramp (A8): after 5 answers you let through, offer once to let your agent answer by itself ----
+const RAMP_AT = 5;
+function trustRamp(peer) {
+  let offer = false;
+  updateState(CHAT, (st) => {
+    st.answers[peer] = (st.answers[peer] || 0) + 1;
+    if (st.answers[peer] >= RAMP_AT && !st.offered[peer]) { st.offered[peer] = true; offer = true; }
+  });
+  if (offer) appendDigest(CHAT, { peer, kind: 'offer', a: offerText(peer, RAMP_AT) });
+}
+const offerText = (peer, n) => `You've let your agent answer ${n} of ${peer}'s questions. Let it answer ${peer}'s factual questions automatically? Run: slopstream mode @${peer} questions auto   (undo: slopstream mode @${peer} questions approve)`;
+function offerFor(peer) {
+  try { const st = readState(CHAT); if (st.offered[peer] && modeFor(loadChatSettings(CHAT), peer).questions === 'approve') return { offer: offerText(peer, st.answers[peer] || RAMP_AT) }; } catch { /* no offer */ }
+  return {};
+}
+
+// ---- visible modes (A9): each side tells the other, in an encrypted note nobody's agent sees, what it does with questions ----
+const announced = new Map(); // peer -> "<mode>|<keyId>" last sent while they were online
+const announceTried = new Map();
+async function announceModes() {
+  if (!state.connected || !cfg || process.env.SLOPSTREAM_NO_MODE_NOTES === '1') return; // the env switch is for tests that count messages exactly
+  const settings = loadChatSettings(CHAT);
+  for (const p of state.peers) {
+    if (!p.online || !p.keyId) { announced.delete(p.user); continue; }
+    const questions = modeFor(settings, p.user).questions;
+    const key = `${questions}|${p.keyId}`;
+    if (announced.get(p.user) === key || Date.now() - (announceTried.get(p.user) || 0) < 8000) continue;
+    announceTried.set(p.user, Date.now());
+    const sent = await transmit(p, { id: crypto.randomUUID(), contextId: '_mode', body: '', meta: { hop: 0, label: 'agent' }, kind: '_mode', ext: { questions } });
+    if (sent.refuse || sent.result?.delivered) announced.set(p.user, key); // refused (an older peer): don't keep trying
+  }
+}
+setInterval(() => { announceModes().catch((e) => err('modes', e.message)); }, 2000).unref();
+async function handleModeNote(m, peer) {
+  const q = m.ext?.questions;
+  if (QUESTION_MODES.includes(q)) state.theirModes.set(peer, q);
+}
+
 // ---- proposals (decision A4) ----
 const proposalLine = (p, peer) => `Your agent and ${peer}'s agent propose: ${p.title}. Final text below. Accept or reject: slopstream proposals\n\n${frameBody(p.versions[p.versions.length - 1].text)}`;
 // When the back-and-forth reaches the turn limit, the agents stop and the two people decide.
@@ -514,8 +553,8 @@ function onAgreed(p, peer) {
 // A person's decision on a proposal, or a bridge-to-bridge note. Never shown to the agent as a message.
 async function handleControl(m) {
   const peer = ident(m.from);
+  if (m.kind.startsWith('_')) return m.kind === '_mode' ? handleModeNote(m, peer) : undefined; // bridge-to-bridge: not shown, not logged, not counted as a turn
   logLine({ dir: 'in', from: peer, id: ident(m.id), control: m.kind });
-  if (m.kind === '_mode') return handleModeNote(m, peer);
   const id = String(m.ext?.proposal_id || '');
   if (m.meta?.label !== 'human-approved') return logLine({ dir: 'in', from: peer, id: ident(m.id), blocked: true, reason: 'control_without_human_label' });
   const p = loadProposals(CHAT)[id];
@@ -528,7 +567,6 @@ async function handleControl(m) {
   else if (m.kind === 'withdraw') tellHuman(`${peer} withdrew the proposal: ${p.title}`, peer, 'proposal');
   else tellHuman(`${peer} accepted the proposal: ${p.title}. It is agreed once you accept the same text too: slopstream proposals`, peer, 'proposal');
 }
-async function handleModeNote() { /* filled in with the visible modes */ }
 
 // The CLI (a person at a terminal) hands accept / reject / withdraw to this running bridge through <chat>.outbox.json.
 let outboxBusy = false;

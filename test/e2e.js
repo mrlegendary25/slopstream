@@ -1,5 +1,6 @@
 // End-to-end test: real relay + real CLI pairing + two real bridge processes over MCP stdio.
 process.env.SLOPSTREAM_KEYCHAIN = 'off'; // tests must never touch the real keychain (children inherit this)
+process.env.SLOPSTREAM_NO_MODE_NOTES = '1'; // the bridges' mode notes would count toward the rate limit this file measures exactly
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
