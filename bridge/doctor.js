@@ -17,7 +17,7 @@ const START_CLAUDE = 'claude --dangerously-load-development-channels server:slop
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 
 // What this folder is wired to: { agent, chat, server, home } from .mcp.json or .codex/config.toml, or null.
-function readFolder(cwd) {
+export function readFolder(cwd) {
   const mcp = read(path.join(cwd, '.mcp.json'));
   if (mcp) {
     try {

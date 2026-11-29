@@ -2,9 +2,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { resolveWindowsBin } from './winbin.js';
 
 // run(cmd, args) -> { status, stdout, stderr }, injectable for tests.
-const defaultRun = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000 });
+// On Windows an npm-installed agent is a .cmd shim, which spawnSync can't run directly: run the script it wraps instead.
+const defaultRun = (cmd, args) => {
+  if (process.platform === 'win32') { const r = resolveWindowsBin(cmd); if (r) return spawnSync(r.file, [...r.args, ...args], { encoding: 'utf8', timeout: 8000 }); }
+  return spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000 });
+};
 
 export function ver(cmd, run = defaultRun) {
   try {

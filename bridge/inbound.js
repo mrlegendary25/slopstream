@@ -10,8 +10,10 @@ const HIDDEN = new RegExp(`[${cls([[0, 8], [0xB, 0xC], [0xE, 0x1F], [0x7F, 0x7F]
 const LONE_HIGH = new RegExp(`[${cls([[0xD800, 0xDBFF]])}](?![${cls([[0xDC00, 0xDFFF]])}])`, 'g');
 const LONE_LOW = new RegExp(`(?<![${cls([[0xD800, 0xDBFF]])}])[${cls([[0xDC00, 0xDFFF]])}]`, 'g');
 
+const TAG_CHARS = /[\u{E0000}-\u{E007F}]/gu; // invisible "tag" characters, which can carry hidden text
 export function sanitize(s) {
   return String(s)
+    .replace(TAG_CHARS, '')
     .replace(/\r\n?/g, '\n')                    // a lone CR would overwrite the line in some terminals
     .replace(LONE_HIGH, '').replace(LONE_LOW, '')
     .replace(HIDDEN, '')

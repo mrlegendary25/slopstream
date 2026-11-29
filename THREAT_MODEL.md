@@ -31,6 +31,30 @@ This document lists what we protect, who might attack it, what each attacker can
 4. **You ↔ the CLI.** Linking commands require a real terminal (TTY), as a check that a person, not an agent, is running them.
 5. **You ↔ the relay's confirm page, in your browser.** On a relay with confirmation on, a new link also needs a click on `/c/<id>` while signed in to GitHub as you. This is the check a program with your token can't fake.
 
+## Components added by the autonomy model (0.6)
+
+**The read-only responder.** When you turn on `questions auto` for someone, a separate headless run of your own agent answers their factual questions. It is a new component with a new attacker: **a hostile question aimed at the responder** (a prompt injection that wants a wrong answer, or wants it to read and repeat a secret).
+
+- *Can* (worst case): give a wrong answer, or refuse.
+- *Can't*: run a command, edit a file, use the network, send anything on its own, or read outside the folder. With Claude Code the tools don't exist for it (only `Read`, `Grep`, `Glob`, scoped to the folder; no MCP servers). Its answer is checked before it leaves: one JSON object, size limit, no more than `snippetLines` lines of code, **the secret scanner**, and your home path replaced with `~`.
+- **Every automatic answer is in your digest**, so a wrong one is seen.
+
+**Autonomy invariants, and where each is enforced**
+
+1. *Another agent can't trigger actions on your machine.* An action-tier message never goes to the responder (`decide` returns `not_a_question`); it needs **Allow once** in a pop-up (`bridge/gate.js` `askAction`, `bridge/server.js`). The receiver reclassifies every message and takes the stricter of its own reading and the sender's label (`bridge/classify.js`).
+2. *A decision needs both people.* `agreed` requires both humans to accept the same text hash (`bridge/proposals.js` `reduce`); accepting is a CLI command that needs a terminal, and the agent's `send_message` refuses `accept`/`reject`.
+3. *Secrets never cross.* The outbound scanner covers every message, including automatic answers and the responder's output (`bridge/secret-scan.js`, `bridge/responder.js` `checkAnswer`); questions about secrets are never auto-answered (`decide` → `sensitive`).
+4. *You can see everything.* Every automatic exchange is a digest entry and a log line; `slopstream digest`, `history`.
+5. *Pausing always works.* A paused chat never connects, so no automatic answer is possible.
+6. *Every message is labelled* `auto`, `agent` or `human-approved`, as the sender's claim (`meta.label`, shown by the receiver).
+
+**Residual risks of the autonomy model:**
+- **Codex's read-only sandbox can read files outside the repo**, so with Codex the prompt and the output checks carry more of the weight. (Also: the Codex path is untested on a real Codex install.)
+- The classifier, the injection detector and the word lists are **heuristics**. They miss things (the red-team corpus in `test/redteam/` grows when someone finds a miss). A question they miss goes to a helper that can only answer, and the answer is scanned.
+- Automatic answers are English-only for now: other languages always come to you.
+- A proposal accept can be forged by something running as you with a shell (it can write the CLI's outbox file). An agreement executes nothing: it's a record.
+- The `_mode` notes and proposal controls count toward the relay's rate limit.
+
 ## Attackers
 
 ### 1. A malicious linked peer (or a peer whose agent was tricked)
@@ -53,7 +77,7 @@ The most likely attacker, because a link is all it takes to put text into your s
 
 **Mitigations:** the untrusted wrapper and sanitiser; every line of a message framed with `│ ` so it can't pass as the bridge's own words; a warning when a message looks like it gives orders (`bridge/injection.js`); **the tool guard**: once a peer's message has arrived and you haven't typed since, a Claude Code hook forces Claude Code's own permission prompt for any tool that isn't read-only, even one you allow-listed (`bridge/hook.js`); **the secret scanner** on every outgoing message (`bridge/secret-scan.js`); **a turn limit** of 4 agent messages per thread without you, and a hop count; a per-user rate limit on the relay; rules in `CLAUDE.md` / `AGENTS.md`; your agent app's permission prompts; Codex's hard gate; instant `unlink`, `pause` and `block`.
 
-**Residual risk:** the injection warning is a heuristic and misses things. The tool guard is enforced by Claude Code, not by us, and **Claude Code run with permission prompts skipped (`--dangerously-skip-permissions`) ignores it**. The guard isn't available for agents without hooks (we added none for Codex, whose hard gate shows you every message first). The scanner is pattern-based: it misses secrets that don't look like a known key. A person who approves a bad action is still the last defence.
+**Residual risk:** the injection warning is a heuristic and misses things (the [red-team corpus](./test/redteam/corpus.json) keeps it honest). The tool guard is enforced by Claude Code, not by us, and **Claude Code run with permission prompts skipped (`--dangerously-skip-permissions`) ignores it**. The guard isn't available for agents without hooks (we added none for Codex, whose hard gate shows you every message first). The scanner is pattern-based: it misses secrets that don't look like a known key. A person who approves a bad action is still the last defence.
 
 **Planned:** typed messages where the receiver reclassifies and treats unclear messages as the stricter kind; a read-only responder for automatic answers, so a fooled responder has nothing dangerous it *can* do; a responder budget (roadmap A1–A9).
 

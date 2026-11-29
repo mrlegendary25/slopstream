@@ -19,6 +19,10 @@ Commands marked 🔒 need a real terminal: an agent can't run them. Commands mar
 | `slopstream report <user> [what happened]` | Tell the relay's operator about someone (never sends message text) |
 | `slopstream history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]` | What you sent and received (local, with text); `--relay` shows what the relay knows (no text); `--clear` deletes the local log |
 | `slopstream account delete` 🔒 🌐 | Delete your account on the relay and everything it holds about you |
+| `slopstream mode [chat] [@user] [questions approve\|auto\|off] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM\|none] [guard on\|off]` | Per-person modes for a chat. With no changes it prints them. Loosening needs a terminal. [Answering by itself](./autonomy.md) |
+| `slopstream digest [chat]` | What your agent answered, declined or couldn't answer by itself since you last looked |
+| `slopstream proposals [chat]` / `accept <id>` / `reject <id>` / `withdraw <id>` 🔒 | Proposals your agent and a peer's agent drafted; you (not your agent) decide. The chat must be open |
+| `slopstream decisions [chat]` | What you and others agreed |
 | `slopstream doctor [--chat <label>] [--json]` | Run in a project folder. Checks every step (login, relay, this folder's setup, the link, whether your teammate is online) and prints the exact fix for each problem. `--json` for scripts. Exits 1 if anything is wrong |
 | `slopstream login [--relay <url>]` | Log in with GitHub (once per machine) |
 | `slopstream devices` / `devices revoke <id>` | Every machine logged in as you / log one out |
@@ -58,7 +62,7 @@ Bridge and CLI (environment variables):
 | `SLOPSTREAM_NO_BROWSER` | unset | Print links instead of opening your browser |
 | `SLOPSTREAM_LOG_DAYS` | `90` | How long rotated local logs are kept |
 
-Per-chat settings live in `~/.slopstream/chats/<chat>.json`: `guard` (the tool guard, default `true`) and `maxTurns` (messages per thread without you, default `4`).
+Per-chat settings live in `~/.slopstream/chats/<chat>.json` (set with `slopstream mode`): `guard` (the tool guard, default `true`), per-person `questions`, `dailyBudget`, `snippetLines`, `quietHours`, and `maxTurns` (messages per thread without you, default `4`).
 
 Relay settings are in [Self-hosting](./self-hosting.md#relay-settings).
 
@@ -69,6 +73,9 @@ On your machine:
 | Path | What | Sensitive? |
 |---|---|---|
 | `~/.slopstream/config.json` | Relay address, your username, and where your device token is kept. The token itself is in the system keychain (macOS Keychain, Windows protected storage, Linux keyring) when there is one, else in this file | **Only if there is no keychain** (owner-only on macOS and Linux) |
+| `~/.slopstream/chats/<chat>.json` | This chat's modes: `guard`, `maxTurns`, and per-person `questions`, `maxTurns`, `dailyBudget`, `snippetLines`, `quietHours` | No |
+| `~/.slopstream/chats/<chat>.digest.jsonl`, `.state.json` | What your agent did by itself (question and answer, clipped), and per-person daily counters | **Yes**, it holds clipped questions and answers |
+| `~/.slopstream/chats/<chat>.proposals.json`, `.decisions.jsonl`, `.outbox.json` | Proposals and their versions, what was agreed, and your accept/reject waiting for the chat to send | **Yes**, it's your conversation |
 | `~/.slopstream/update-check.json` | When slopstream last looked for a newer version | No |
 | `~/.slopstream/log.jsonl` | Every message you sent or received, with text | **Yes**, it's your conversation |
 | `<project>/.mcp.json` | How Claude Code starts the bridge | No |

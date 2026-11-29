@@ -10,6 +10,13 @@ import { encode, decode } from './b64u.js';
 const INFO = Buffer.from('slopstream-msg-v1', 'utf8');
 export const MAX_TEXT = 8000;
 export const LABELS = ['auto', 'agent', 'human-approved'];
+// What a message is (2C). The first seven are typed messages from an agent; accept, reject and withdraw are a person's decision on a
+// proposal; kinds starting with _ are bridge-to-bridge notes (never shown to an agent).
+export const AGENT_KINDS = ['question', 'answer', 'proposal', 'proposal_reply', 'status', 'note', 'action_request'];
+export const CONTROL_KINDS = ['accept', 'reject', 'withdraw', '_mode'];
+const ALL_KINDS = new Set([...AGENT_KINDS, ...CONTROL_KINDS]);
+const validExt = (e) => e && typeof e === 'object' && !Array.isArray(e) && Object.keys(e).length <= 8
+  && Object.entries(e).every(([k, v]) => /^[a-z_]{1,24}$/.test(k) && ((typeof v === 'string' && v.length <= 300) || Number.isSafeInteger(v)));
 const PAD = 256;
 
 const party = (p) => ({ user: String(p.user), chat: String(p.chat), keyId: String(p.keyId) });
@@ -22,9 +29,12 @@ const unpad = (buf) => { let n = buf.length; while (n > 0 && buf[n - 1] === 0) n
 
 // skS: our device private key; pkR: the recipient device's public key (both b64u). Returns { enc, ct } as b64u.
 // There is deliberately no way to pass an ephemeral key in here: every message gets a fresh one from HPKE itself.
-export function encryptMessage({ skS, pkR, header, text, meta }) {
+export function encryptMessage({ skS, pkR, header, text, meta, kind, ext }) {
   if (typeof text !== 'string' || text.length > MAX_TEXT) throw new Error('bad_payload');
-  const pt = pad(Buffer.from(canonical({ v: 1, text, meta: { hop: meta.hop, label: meta.label } }), 'utf8'));
+  if (kind !== undefined && !ALL_KINDS.has(kind)) throw new Error('bad_payload');
+  if (ext !== undefined && !validExt(ext)) throw new Error('bad_payload');
+  const body = { v: 1, text, meta: { hop: meta.hop, label: meta.label }, ...(kind ? { kind } : {}), ...(ext && Object.keys(ext).length ? { ext } : {}) };
+  const pt = pad(Buffer.from(canonical(body), 'utf8'));
   const { enc, ct } = sealAuth({ pkR: decode(pkR), skS: decode(skS), info: INFO, aad: Buffer.from(canonical(header), 'utf8'), pt });
   return { enc: encode(enc), ct: encode(ct) };
 }
@@ -37,9 +47,12 @@ export function decryptMessage({ skR, pkS, header, enc, ct }) {
   catch { throw new Error('decrypt_failed'); }
   let p;
   try { p = JSON.parse(unpad(Buffer.from(pt)).toString('utf8')); } catch { throw new Error('bad_payload'); }
-  if (!p || p.v !== 1 || typeof p.text !== 'string' || !p.text || p.text.length > MAX_TEXT) throw new Error('bad_payload');
+  if (!p || p.v !== 1 || typeof p.text !== 'string' || p.text.length > MAX_TEXT) throw new Error('bad_payload');
+  if (p.kind !== undefined && !ALL_KINDS.has(p.kind)) throw new Error('bad_payload');
+  if (!p.text && !(typeof p.kind === 'string' && p.kind.startsWith('_'))) throw new Error('bad_payload');
+  if (p.ext !== undefined && !validExt(p.ext)) throw new Error('bad_payload');
   const m = p.meta;
   if (!m || !Number.isInteger(m.hop) || m.hop < 0 || m.hop > 1000 || !LABELS.includes(m.label)) throw new Error('bad_payload');
-  return { text: p.text, meta: { hop: m.hop, label: m.label } };
+  return { text: p.text, meta: { hop: m.hop, label: m.label }, ...(p.kind ? { kind: p.kind } : {}), ...(p.ext ? { ext: p.ext } : {}) };
 }
 export const REPLAY_WINDOW_MS = 10 * 60 * 1000;

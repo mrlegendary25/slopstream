@@ -113,6 +113,20 @@ Invites last 24 hours and work once. Finish in your browser within 10 minutes of
 
 Each machine has its own token. It's kept in your system keychain when there is one (macOS Keychain, Windows protected storage, the Linux keyring), otherwise in `~/.slopstream/config.json`. Revoking a device takes effect immediately.
 
+## Letting your agent answer simple questions
+
+| I want to | Run | What happens |
+|---|---|---|
+| See the current modes | `slopstream mode` | Per person: questions `approve` (ask me), `auto` or `off`, and the limits |
+| Let it answer Bob's factual questions | `slopstream mode @bob questions auto` | A read-only helper answers; you see each one in the digest. Typed by you, in a terminal |
+| Go back to asking me | `slopstream mode @bob questions approve` | Works anywhere |
+| Decline Bob's questions automatically | `slopstream mode @bob questions off` | He gets "declined"; your agent never sees them |
+| See what it did by itself | `slopstream digest` | Also shown at your next prompt in the chat |
+| See and decide proposals | `slopstream proposals`, `accept <id>`, `reject <id>`, `withdraw <id>` | Both people must accept the same text. Only you can, in a terminal |
+| See what was agreed | `slopstream decisions` | |
+
+If a message asks your agent to *do* something, a pop-up appears: **Deny** or **Allow once**. There is no "always". Details and limits: [Answering by itself](./autonomy.md).
+
 ## Checking who you are talking to
 
 | I want to | Run | What happens |
