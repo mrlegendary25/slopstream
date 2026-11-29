@@ -3,6 +3,7 @@
 // Deliberately NOT available to the agent.
 
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import { loadConfig, saveConfig, deleteSecret, deleteSecrets, configFile, DEFAULT_RELAY, codexThreadFile, pausedFile, defaultHome } from './config.js';
@@ -14,6 +15,7 @@ import { detectAgents, chooseAgent, describeChoice } from './agents.js';
 import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
 import { runDoctor, readFolder } from './doctor.js';
+import { loadProposals, readDecisions, readOutbox, updateOutbox, TERMINAL, replyCount } from './proposals.js';
 import { unseen as digestUnseen, readDigest, markSeen as digestMarkSeen, formatDigest } from './digest.js';
 import { loadChatSettings, saveChatSettings, modeFor, loosens, QUESTION_MODES, MODE_LIMITS, QUIET_RE } from './chat-settings.js';
 import { readLog, formatEntry, parseSince, clearLogs, logFiles } from './history.js';
@@ -392,6 +394,56 @@ async function main() {
       if (entries.length) digestMarkSeen(chat);
       break;
     }
+    case 'proposals':
+    case 'decisions':
+    case 'accept':
+    case 'reject':
+    case 'withdraw': {
+      const home = defaultHome();
+      const chatsWithProposals = () => { try { return fs.readdirSync(path.join(home, 'chats')).filter(f => f.endsWith('.proposals.json')).map(f => f.slice(0, -'.proposals.json'.length)); } catch { return []; } };
+      const folderChat = readFolder(process.cwd())?.chat || null;
+      if (cmd === 'decisions') {
+        const chat = rest[0] || folderChat || defaultChat(process.cwd());
+        const ds = readDecisions(chat);
+        if (!ds.length) { console.log(`No decisions recorded for "${chat}" yet.`); break; }
+        for (const d of ds) console.log(`${new Date(d.at).toLocaleString()}  ${d.title}\\n    agreed by ${d.by.join(' and ')}  (${d.id.slice(0, 8)})\\n${d.text.split('\\n').map(l => '    │ ' + l).join('\\n')}`);
+        break;
+      }
+      if (cmd === 'proposals') {
+        const chats = rest[0] ? [rest[0]] : (folderChat ? [folderChat] : chatsWithProposals());
+        let any = false;
+        for (const chat of chats) for (const p of Object.values(loadProposals(chat))) {
+          any = true;
+          const mine = p.me && !TERMINAL.has(p.status) && !p.accepts[p.me];
+          console.log(`${p.id.slice(0, 8)}  ${p.status.padEnd(18)}  ${p.title}   (${chat}, with ${p.parties.filter(x => x !== p.me).join(', ')}, version ${p.versions.length})${mine ? '  ← waiting for you' : ''}${!TERMINAL.has(p.status) ? `\\n    → slopstream accept ${p.id.slice(0, 8)}   or   slopstream reject ${p.id.slice(0, 8)}` : ''}`);
+        }
+        if (!any) console.log('No proposals yet. When your agent and a peer\'s agent draft one, it shows up here.');
+        break;
+      }
+      // accept / reject / withdraw: a person at a terminal (E15). The running bridge of that chat sends it.
+      requireHuman(cmd);
+      const prefix = rest[0]; if (!prefix) die(`usage: slopstream ${cmd} <proposal-id>   (see: slopstream proposals)`);
+      const hint = opt('chat') || null;
+      const hits = (hint ? [hint] : chatsWithProposals()).flatMap(chat => Object.values(loadProposals(chat)).filter(p => p.id.startsWith(prefix)).map(p => ({ chat, p })));
+      if (hits.length !== 1) die(hits.length ? 'That id matches more than one proposal; type more of it.' : `No proposal starts with "${prefix}". See: slopstream proposals`);
+      const { chat, p } = hits[0];
+      const latest = p.versions[p.versions.length - 1];
+      const other = p.parties.filter(x => x !== p.me).join(', ');
+      console.log(`Proposal with ${other}, version ${latest.n} (${p.status}):\\n\\n${latest.text.split('\\n').map(l => '  │ ' + l).join('\\n')}\\n`);
+      if (TERMINAL.has(p.status)) die(`This proposal is already ${p.status}.`);
+      const verb = { accept: 'Accept exactly this text', reject: 'Reject this proposal', withdraw: 'Withdraw this proposal' }[cmd];
+      if (!yes && !/^y(es)?$/i.test((await ask(`${verb}? [y/N] `)).trim())) die('Nothing was sent.');
+      const rid = crypto.randomUUID();
+      updateOutbox(chat, (list) => [...list, { rid, op: cmd, id: p.id, version: latest.n, hash: latest.hash, at: Date.now() }]);
+      process.stdout.write('Sending through your chat...');
+      let res = null;
+      for (let i = 0; i < 60 && !res; i++) { await new Promise(r => setTimeout(r, 500)); res = readOutbox(chat).find(x => x.rid === rid && x.done); }
+      console.log('');
+      if (!res) { updateOutbox(chat, (list) => list.filter(x => x.rid !== rid)); die('Open the chat so its bridge is connected, then try again.'); }
+      if (!res.ok) die({ peer_offline: `${other}'s chat is not connected right now. Nothing was sent. Try again when they are online.`, stale_version: 'The text changed while you were reading it. Run slopstream proposals and look again.', already_accepted: 'You already accepted this version.', unknown: 'The chat does not know that proposal.', not_originator: 'Only the person who started a proposal can withdraw it.' }[res.error] || `Not sent (${res.error}).`);
+      console.log(res.status === 'agreed' ? `Agreed with ${other}. It is in: slopstream decisions ${chat}` : cmd === 'accept' ? `Accepted. It is agreed once ${other} accepts the same text.` : cmd === 'reject' ? 'Rejected.' : 'Withdrawn.');
+      break;
+    }
     case 'verify': {
       requireHuman('verify');
       const peer = (rest[0] || '').replace(/^@/, '');
@@ -570,6 +622,8 @@ usage: slopstream <command>
   deny <code>                        refuse such a request, or withdraw an invite nobody used
   links                              your links, and who is online in each
   mode [chat] [@user] questions approve|auto|off ...   what your agent may do by itself, per person (no arguments: show them)
+  proposals [chat]                   what your agent and a peer's agent have drafted; accept|reject|withdraw <id> decide (you, not your agent)
+  decisions [chat]                   what you and others agreed
   digest [chat]                      what your agent answered or declined by itself since you last looked
   verify <user>                      compare the safety number with someone (do it on a call or in person)
   account delete                     delete your account on the relay and everything it holds about you

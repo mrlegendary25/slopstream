@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { readActivity, writeActivity } from './activity.js';
 import { loadChatSettings } from './chat-settings.js';
 import { unseen, markSeen, formatDigest } from './digest.js';
+import { waitingCount } from './proposals.js';
 import { frameBody } from './inbound.js';
 
 // Tools that only look. Everything else asks once a peer's message is waiting for the person's reply.
@@ -65,7 +66,7 @@ async function main() {
       const now = Date.now(); writeActivity(chat, { lastPromptAt: now, lastHumanAt: now }, home);
       // What your agent did by itself since you last typed. The person sees the plain text; the model gets it framed, because it quotes peers.
       const entries = unseen(chat, home);
-      const text = formatDigest(entries);
+      const text = formatDigest(entries, { proposalsWaiting: entries.length ? waitingCount(chat, home) : 0 });
       if (text) {
         process.stdout.write(JSON.stringify({
           systemMessage: text,

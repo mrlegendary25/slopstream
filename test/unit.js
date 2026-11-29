@@ -478,5 +478,45 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   check('inQuietHours: edge cases', inQuietHours('22:00-08:00', new Date(2026, 0, 1, 8, 0)) === false && inQuietHours('22:00-08:00', new Date(2026, 0, 1, 22, 0)) === true && inQuietHours('09:00-17:00', new Date(2026, 0, 1, 12, 0)) === true && inQuietHours(null, new Date()) === false && inQuietHours('garbage', new Date()) === false);
 }
 
+
+// --- T23: proposal reducer ---
+{
+  const { reduce, hashText, titleOf, replyCount } = await import('../bridge/proposals.js');
+  const T = (name, r, want) => check(`proposals: ${name}`, want === true ? r.ok : (!r.ok && r.error === want), JSON.stringify(r));
+  const p0 = reduce(null, { type: 'propose', id: 'p1', by: 'alice', peer: 'bob', me: 'alice', text: 'Rename user_id to account_id\nfor all tables', at: 1 }).state;
+  check('proposals: propose makes version 1 with a hash and a title from the first line', p0.status === 'proposed' && p0.versions.length === 1 && p0.versions[0].hash === hashText('Rename user_id to account_id\nfor all tables') && p0.title === 'Rename user_id to account_id' && p0.parties.join() === 'alice,bob' && p0.originator === 'alice');
+  T('a second propose on the same id', reduce(p0, { type: 'propose', id: 'p1', by: 'bob', peer: 'alice', text: 'x' }), 'exists');
+  T('a proposal with yourself as the other party', reduce(null, { type: 'propose', id: 'p', by: 'a', peer: 'a', text: 'x' }), 'bad_parties');
+  T('an event for an unknown proposal', reduce(null, { type: 'accept', by: 'bob', version: 1, hash: 'h' }), 'unknown');
+  T('an event from someone who is not a party', reduce(p0, { type: 'reject', by: 'mallory' }), 'not_a_party');
+  const p1 = reduce(p0, { type: 'reply', by: 'bob', text: 'Rename to acct_id instead', at: 2 }).state;
+  check('proposals: a reply is a new version; the old one is superseded', p1.versions.length === 2 && p1.versions[0].superseded === true && !p1.versions[1].superseded && p1.status === 'proposed' && replyCount(p1) === 1);
+  const a1 = reduce(p1, { type: 'accept', by: 'alice', version: 2, hash: p1.versions[1].hash });
+  T('the first accept of the latest version', a1, true);
+  check('proposals: after one accept the status names who', a1.state.status === 'accepted_by:alice');
+  T('accepting a superseded version', reduce(p1, { type: 'accept', by: 'alice', version: 1, hash: p1.versions[0].hash }), 'stale_version');
+  T('accepting with the right number but the wrong text hash', reduce(p1, { type: 'accept', by: 'alice', version: 2, hash: 'deadbeef' }), 'stale_version');
+  T('accepting twice', reduce(a1.state, { type: 'accept', by: 'alice', version: 2, hash: p1.versions[1].hash }), 'already_accepted');
+  const p2 = reduce(a1.state, { type: 'reply', by: 'bob', text: 'Actually acct_id, but only for users', at: 3 }).state;
+  check('proposals: a new version clears earlier accepts', p2.status === 'proposed' && Object.keys(p2.accepts).length === 0);
+  T('an accept of the version that was accepted before the reply', reduce(p2, { type: 'accept', by: 'bob', version: 2, hash: p1.versions[1].hash }), 'stale_version');
+  const bothA = reduce(reduce(p2, { type: 'accept', by: 'alice', version: 3, hash: p2.versions[2].hash }).state, { type: 'accept', by: 'bob', version: 3, hash: p2.versions[2].hash });
+  check('proposals: both humans accepting the same version agrees', bothA.ok && bothA.state.status === 'agreed');
+  T('accepting after agreed', reduce(bothA.state, { type: 'accept', by: 'alice', version: 3, hash: p2.versions[2].hash }), 'already_agreed');
+  T('replying after agreed', reduce(bothA.state, { type: 'reply', by: 'alice', text: 'x' }), 'already_agreed');
+  T('rejecting after agreed', reduce(bothA.state, { type: 'reject', by: 'alice' }), 'already_agreed');
+  const rej = reduce(p2, { type: 'reject', by: 'bob' });
+  check('proposals: reject ends it and clears accepts', rej.ok && rej.state.status === 'rejected');
+  T('accepting after a reject', reduce(rej.state, { type: 'accept', by: 'alice', version: 3, hash: p2.versions[2].hash }), 'already_rejected');
+  T('replying after a reject', reduce(rej.state, { type: 'reply', by: 'alice', text: 'x' }), 'already_rejected');
+  T('withdraw by someone who did not start it', reduce(p2, { type: 'withdraw', by: 'bob' }), 'not_originator');
+  const wd = reduce(p2, { type: 'withdraw', by: 'alice' });
+  check('proposals: the originator can withdraw', wd.ok && wd.state.status === 'withdrawn');
+  T('accepting after a withdraw', reduce(wd.state, { type: 'accept', by: 'bob', version: 3, hash: p2.versions[2].hash }), 'already_withdrawn');
+  T('an event type that does not exist', reduce(p0, { type: 'dance', by: 'alice' }), 'unknown_event');
+  check('proposals: the reducer does not change its input', p0.status === 'proposed' && p0.versions.length === 1 && Object.keys(p0.accepts).length === 0);
+  check('proposals: titleOf trims and shortens', titleOf('\n  hello   world \nmore') === 'hello world' && titleOf('x'.repeat(100)).length === 70);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
