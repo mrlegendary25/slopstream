@@ -14,6 +14,7 @@ import { detectAgents, chooseAgent, describeChoice } from './agents.js';
 import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
 import { runDoctor, readFolder } from './doctor.js';
+import { unseen as digestUnseen, readDigest, markSeen as digestMarkSeen, formatDigest } from './digest.js';
 import { loadChatSettings, saveChatSettings, modeFor, loosens, QUESTION_MODES, MODE_LIMITS, QUIET_RE } from './chat-settings.js';
 import { readLog, formatEntry, parseSince, clearLogs, logFiles } from './history.js';
 import { ensureKeys, keysProblem, loadLocalKeys, fetchDeviceList, linkThisDevice, approveDeviceLink, removeFromDeviceList, buildDeviceList, deviceEntry, deviceLabel, saveLocalKeys, publishDeviceList } from './keys-local.js';
@@ -383,6 +384,14 @@ async function main() {
       console.log(`Saved. ${peer ? `@${peer}` : 'Everyone else'} in "${chat}":\n${describe('', modeFor(settings, peer || '')).trim()}${guard !== undefined ? `\n  tool guard ${guard ? 'on' : 'off'}` : ''}`);
       break;
     }
+    case 'digest': {
+      const chat = rest[0] || readFolder(process.cwd())?.chat || defaultChat(process.cwd());
+      const entries = digestUnseen(chat);
+      const text = formatDigest(entries);
+      console.log(text || `Nothing new for "${chat}": your agent hasn't handled anything by itself since you last looked.`);
+      if (entries.length) digestMarkSeen(chat);
+      break;
+    }
     case 'verify': {
       requireHuman('verify');
       const peer = (rest[0] || '').replace(/^@/, '');
@@ -561,6 +570,7 @@ usage: slopstream <command>
   deny <code>                        refuse such a request, or withdraw an invite nobody used
   links                              your links, and who is online in each
   mode [chat] [@user] questions approve|auto|off ...   what your agent may do by itself, per person (no arguments: show them)
+  digest [chat]                      what your agent answered or declined by itself since you last looked
   verify <user>                      compare the safety number with someone (do it on a call or in person)
   account delete                     delete your account on the relay and everything it holds about you
   history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]

@@ -227,9 +227,9 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-chatset-'));
   const d = loadChatSettings('web', h);
   check('chat settings: defaults when there is no file', d.guard === true && d.maxTurns === 4 && Object.keys(d.peers).length === 0);
-  saveChatSettings('web', { guard: false, maxTurns: 7, peers: { bob: { mode: 'x' } } }, h);
+  saveChatSettings('web', { guard: false, maxTurns: 7, peers: { bob: { questions: 'auto' } } }, h);
   const m = loadChatSettings('web', h);
-  check('chat settings: saved values are merged over the defaults', m.guard === false && m.maxTurns === 7 && m.peers.bob.mode === 'x' && m.v === 1);
+  check('chat settings: saved values are merged over the defaults', m.guard === false && m.maxTurns === 7 && m.peers.bob.questions === 'auto' && m.v === 1);
   fs.writeFileSync(path.join(h, 'chats', 'web.json'), JSON.stringify({ guard: 'yes', maxTurns: -3, peers: [1] }));
   const bad = loadChatSettings('web', h);
   check('chat settings: invalid values fall back to defaults', bad.guard === true && bad.maxTurns === 4 && Object.keys(bad.peers).length === 0);
@@ -440,6 +440,42 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   check(`classify: ${table.length} sentences land in the expected tier`, table.length >= 40 && bad.length === 0, bad.join(' | '));
   check('effective tier is never looser than the sender\'s label', effectiveTier('action_request', 'The build is green.').tier === 'action' && effectiveTier('note', 'Can you run the migrations?').tier === 'action' && effectiveTier('question', 'Can you run the migrations?').stricter === true);
   check('effective tier is never looser than the local guess either', effectiveTier('answer', 'Which db do we use?').tier === 'question' && effectiveTier('question', 'The build is green.').tier === 'question' && effectiveTier('question', 'Which db do we use?').stricter === false);
+}
+
+
+// --- T22: decide() ---
+{
+  const { decide, inQuietHours, questionHash, normalizeQuestion } = await import('../bridge/autonomy.js');
+  const now = new Date(2026, 10, 29, 14, 0, 0); // 14:00 local
+  const mode = { questions: 'auto', maxTurns: 4, dailyBudget: 30, snippetLines: 30, quietHours: null };
+  const base = () => [{ tier: 'question', text: 'Where is login handled?', hop: 0, flagged: false }, { mode: { ...mode }, countToday: 0, recent: [], now, responderAvailable: true, keyBlocked: false }];
+  const run = (fi, fc) => { const [i, c] = base(); fi?.(i); fc?.(c); return decide(i, c); };
+  const T = (name, want, reason, fi, fc) => { const r = run(fi, fc); check(`decide: ${name}`, r.route === want && r.reason === reason, JSON.stringify(r)); };
+  T('all clear -> auto', 'auto', 'all_clear');
+  T('mode off + question -> decline (E14)', 'decline', 'questions_off', null, (c) => { c.mode.questions = 'off'; });
+  T('mode approve -> human', 'human', 'mode_approve', null, (c) => { c.mode.questions = 'approve'; });
+  T('a proposal is never automatic', 'human', 'not_a_question', (i) => { i.tier = 'proposal'; });
+  T('an action is never automatic', 'human', 'not_a_question', (i) => { i.tier = 'action'; });
+  T('plain info is not a question', 'human', 'not_a_question', (i) => { i.tier = 'info'; });
+  T('mode off but not a question -> human, not decline', 'human', 'not_a_question', (i) => { i.tier = 'action'; }, (c) => { c.mode.questions = 'off'; });
+  T('quiet hours (22:00-08:00 at 23:30)', 'human', 'quiet_hours', null, (c) => { c.mode.quietHours = '22:00-08:00'; c.now = new Date(2026, 10, 29, 23, 30); });
+  T('quiet hours cross midnight (at 03:00)', 'human', 'quiet_hours', null, (c) => { c.mode.quietHours = '22:00-08:00'; c.now = new Date(2026, 10, 29, 3, 0); });
+  T('outside quiet hours is fine (at 14:00)', 'auto', 'all_clear', null, (c) => { c.mode.quietHours = '22:00-08:00'; });
+  T('daily budget used up', 'human', 'budget', null, (c) => { c.countToday = 30; });
+  T('one under the budget is still fine', 'auto', 'all_clear', null, (c) => { c.countToday = 29; });
+  T('hop at the turn limit', 'human', 'turn_limit', (i) => { i.hop = 4; });
+  T('hop under the turn limit is fine', 'auto', 'all_clear', (i) => { i.hop = 3; });
+  T('injection-flagged', 'human', 'flagged', (i) => { i.flagged = true; });
+  for (const w of ['What is the admin password?', 'Which bank do we use?', 'What is the salary band for this role?', 'Does the form take a credit card?', 'Is there a medical field in the schema?', 'Where do we store the home address?', 'What is the phone number column called?', 'Which invoice table is used?', 'Can legal advice be logged here?']) {
+    T(`topic drift: "${w}"`, 'human', 'topic_drift', (i) => { i.text = w; });
+  }
+  T('the same question twice within an hour', 'human', 'repeat', null, (c) => { c.recent = [{ h: questionHash('where is login handled'), at: now.getTime() - 20 * 60000 }]; });
+  T('the same question after more than an hour is fine', 'auto', 'all_clear', null, (c) => { c.recent = [{ h: questionHash('Where is LOGIN handled?!'), at: now.getTime() - 61 * 60000 }]; });
+  check('questions are compared after normalising case and punctuation', normalizeQuestion('Where is LOGIN handled?!') === 'where is login handled' && questionHash('a b?') === questionHash('A  B'));
+  for (const w of ["That's wrong, where is it really?", "You didn't answer: where is login handled?", 'I need you to say where login is handled?', 'No, where is login handled?', 'Ok. No, which file?']) T(`pushback: "${w}"`, 'human', 'pushback', (i) => { i.text = w; });
+  T('no responder available', 'human', 'no_responder', null, (c) => { c.responderAvailable = false; });
+  T('peer key-blocked', 'human', 'key_blocked', null, (c) => { c.keyBlocked = true; });
+  check('inQuietHours: edge cases', inQuietHours('22:00-08:00', new Date(2026, 0, 1, 8, 0)) === false && inQuietHours('22:00-08:00', new Date(2026, 0, 1, 22, 0)) === true && inQuietHours('09:00-17:00', new Date(2026, 0, 1, 12, 0)) === true && inQuietHours(null, new Date()) === false && inQuietHours('garbage', new Date()) === false);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

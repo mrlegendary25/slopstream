@@ -108,9 +108,10 @@ let running = false; const waiting = [];
 const slot = () => new Promise((resolve) => { if (!running) { running = true; resolve(true); } else if (waiting.length < MAX_WAITING) waiting.push(resolve); else resolve(false); });
 const release = () => { const next = waiting.shift(); if (next) next(true); else running = false; };
 
-export function responderAvailable({ env = process.env, run: runCmd = (c, a) => spawnSync(c, a, { encoding: 'utf8', timeout: 8000 }) } = {}) {
+// Which agent can run the helper: the preferred one if it is installed, else the other, else none.
+export function responderAvailable({ prefer = 'claude', env = process.env, run: runCmd = (c, a) => spawnSync(c, a, { encoding: 'utf8', timeout: 8000 }) } = {}) {
   const ok = (name) => { try { const r = runCmd(binFor(name, env), ['--version']); return !!r && !r.error && r.status === 0; } catch { return false; } };
-  return ok('claude') ? 'claude' : ok('codex') ? 'codex' : null;
+  return (prefer === 'codex' ? ['codex', 'claude'] : ['claude', 'codex']).find(ok) || null;
 }
 
 export async function answerQuestion({ agent, cwd, question, limits = {}, env = process.env, timeoutMs = RESPONDER_TIMEOUT_MS, home }) {
