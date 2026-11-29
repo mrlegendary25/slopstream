@@ -109,6 +109,10 @@ Every message says how it came to be. The label is **the sender's claim**, shown
 | `sent by their agent` | Sent by their main agent, under their agent app's own permissions. Slopstream can't tell whether they clicked or "always allow" did |
 | `approved by bob in a pop-up` | Passed their bridge's own pop-up, or came from their terminal |
 
+## People on older versions
+
+Modes, proposals and the digest need both people on 0.6. With someone on 0.5, ordinary questions and answers still work (their side sees them as normal messages), but proposals are refused with "ask them to update", and no mode notes are sent (`link_status` shows `understandsProposals: false`). Their questions are still judged by your side, so a question from a 0.5 bridge can be answered automatically like any other.
+
 ## The trust ramp
 
 New links start at `approve`. After you've let your agent answer five of someone's questions, Slopstream offers once: *"You've let your agent answer 5 of bob's questions. Let it answer bob's factual questions automatically? Run: `slopstream mode @bob questions auto` (undo: `slopstream mode @bob questions approve`)."* It shows in the digest and in `link_status`, and only once.

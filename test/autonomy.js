@@ -7,6 +7,9 @@ import { saveConfig } from '../bridge/config.js';
 import { pairBoth } from '../bridge/net.js';
 import { saveChatSettings } from '../bridge/chat-settings.js';
 import { provision } from './keys-helper.js';
+import { RawSession } from './evil-relay.js';
+import { loadSecret } from '../bridge/config.js';
+import { deviceFromPriv, keyId } from '../bridge/crypto/keys.js';
 import { loadProposals, readDecisions, updateOutbox, readOutbox } from '../bridge/proposals.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -367,6 +370,25 @@ const hk = spawnSync('node', [path.join(ROOT, 'bridge/hook.js'), 'prompt', '--ch
 check('the offer shows once at your next prompt', /Let it answer alice's factual questions automatically/.test(JSON.parse(hk.stdout || '{}').systemMessage || ''), hk.stdout);
 const sameOffer = await offerOf();
 check('while the mode is still approve the offer stays in link_status, and goes away once it is auto', !!sameOffer && (saveChatSettings('api', { maxTurns: 4, peers: { alice: { questions: 'auto' } } }, hB), !(await offerOf())));
+// ---- compatibility: a peer on 0.5 (no capability tag) is never sent notes it would reject ----
+{
+  const hC = path.join(TMP, 'home-cara');
+  const cfgC = { relay: RELAY, user: 'cara', token: addUser('cara') };
+  saveConfig(cfgC, hC); await provision(cfgC, hC); await pairBoth(cfgA, 'web2', cfgC, 'x');
+  const dkC = deviceFromPriv(loadSecret(cfgC, 'deviceKey', hC));
+  const A2 = await bridge(hA, 'web2');
+  const rawC = await new RawSession({ relay: RELAY, user: 'cara', token: cfgC.token, chat: 'x', keyId: keyId(dkC.pub) }).open(); // says agent "raw": no -c2 tag, like a 0.5 bridge
+  await waitFor(async () => (await A2.status()).peers[0]?.online && (await A2.status()).peers[0]?.encrypted);
+  await sleep(6000); // long enough for several mode-announcement rounds
+  check('no mode note is sent to a peer without the capability tag (0.5 would drop it with a warning)', !rawC.frames.some(f => f.t === 'msg'), JSON.stringify(rawC.frames.filter(f => f.t === 'msg').length));
+  const pr = await A2.call('send_message', { text: "Let's rename the table to accounts", kind: 'proposal' });
+  check('a proposal to a peer on an older slopstream is refused, with a next step', pr.err && /older slopstream/.test(pr.text) && /npm install -g slopstream@latest/.test(pr.text), pr.text);
+  check('link_status says that peer does not understand proposals, and shows the plain agent name', (await A2.status()).peers[0].understandsProposals === false && (await A2.status()).peers[0].agent === 'raw');
+  const ok = await A2.call('send_message', { text: 'Which database does it use?', kind: 'question' });
+  check('ordinary typed messages still go to that peer (extra payload fields are ignored by 0.5)', !ok.err && !!(await rawC.wait((f) => f.t === 'msg')));
+  check('a 0.6 peer shows as understanding proposals', (await A.status()).peers[0].understandsProposals === true);
+  rawC.close(); await A2.client.close();
+}
 await A.client.close(); await B2.client.close(); relay.kill();
 
 console.log(`\n${pass} passed, ${fail} failed`);

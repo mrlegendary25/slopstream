@@ -59,6 +59,11 @@ const err = (...a) => console.error('[slopstream]', ...a);
 
 // The bridge holds the device key only (never the identity key). Without one, encryption is unavailable and `slopstream doctor` says why.
 const DEVICE_KEY = cfg && cfg.token ? loadDeviceKey(cfg) : null;
+// A 0.6 bridge adds this to the agent name it tells the relay, which shows it to the people it is linked with. It is how a 0.6 bridge knows
+// the other side understands proposals and mode notes; a 0.5 bridge would drop those with a "could not be verified" warning.
+const CAP = '-c2';
+const capable = (p) => String(p?.agent || '').endsWith(CAP);
+const shownAgent = (a) => (a == null ? a : String(a).replace(/-c2$/, ''));
 const REQUIRE_E2E = ['1', 'true', 'on'].includes(String(process.env.SLOPSTREAM_REQUIRE_E2E || '').toLowerCase()); // never send or accept plaintext
 const seen = makeSeen({ chat: CHAT, home: defaultHome() });
 const state = { theirModes: new Map(), relayProtocol: 0, ws: null, linkId: null, peers: [], connected: false, fatal: null, inbox: [], receipts: new Map() }; // receipts: msg id -> { id, to, status, at }
@@ -189,7 +194,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       connectedToRelay: state.connected,
       peers: state.peers.map(p => {
         const ks = peerKeys?.peek(p.user); const pin = cfg ? getPin(hostOf(cfg.relay), p.user, defaultHome()) : null;
-        return { user: p.user, chat: p.chat, online: p.online, agent: p.agent,
+        return { user: p.user, chat: p.chat, online: p.online, agent: shownAgent(p.agent), understandsProposals: capable(p),
           encrypted: !!DEVICE_KEY && ks?.status === 'ok', verified: !!pin?.verified && !pin?.changed, keyChanged: ks?.status === 'blocked' || !!pin?.changed, mode: modeFor(loadChatSettings(CHAT), p.user), theirMode: state.theirModes.get(p.user) || null, ...offerFor(p.user) };
       }),
       // Convenience fields for the common 2-person case; with >1 peer, use `peers` and pass "to" on send_message.
@@ -337,6 +342,7 @@ async function transmit(target, { id, contextId, body, meta, kind, ext }) {
 const plainNoticed = new Set();
 const NEEDS_ENCRYPTION = new Set(['proposal', 'proposal_reply', 'accept', 'reject', 'withdraw', '_mode']); // these carry meaning in the encrypted payload; plaintext can't
 async function frameFor(target, { id, contextId, body, meta, kind, ext }) {
+  if (NEEDS_ENCRYPTION.has(kind) && !capable(target)) return { refuse: `${target.user} runs an older slopstream that doesn't know about ${kind === 'proposal' || kind === 'proposal_reply' ? 'proposals' : 'this'}, so nothing was sent. Ask them to update: npm install -g slopstream@latest`, reason: 'peer_too_old' };
   let ks = peerKeys ? await peerKeys.current(target.user) : null;
   const refuse = (msg, reason) => ({ refuse: msg, reason });
   if (ks?.status === 'blocked') return refuse(blockedText(target.user, ks.reason), ks.reason);
@@ -520,7 +526,7 @@ async function announceModes() {
   if (!state.connected || !cfg || process.env.SLOPSTREAM_NO_MODE_NOTES === '1') return; // the env switch is for tests that count messages exactly
   const settings = loadChatSettings(CHAT);
   for (const p of state.peers) {
-    if (!p.online || !p.keyId) { announced.delete(p.user); continue; }
+    if (!p.online || !p.keyId || !capable(p)) { announced.delete(p.user); continue; }
     const questions = modeFor(settings, p.user).questions;
     const key = `${questions}|${p.keyId}`;
     if (announced.get(p.user) === key || Date.now() - (announceTried.get(p.user) || 0) < 8000) continue;
@@ -727,7 +733,7 @@ function connect() {
   state.ws = ws;
   let lastPong = Date.now(); let hb = null;
   ws.on('open', () => {
-    ws.send(JSON.stringify({ t: 'hello', v: 5, clientVersion: VERSION, user: cfg.user, token: cfg.token, chat: CHAT, agent: AGENT, ...(DEVICE_KEY ? { keyId: DEVICE_KEY.keyId } : {}) }));
+    ws.send(JSON.stringify({ t: 'hello', v: 5, clientVersion: VERSION, user: cfg.user, token: cfg.token, chat: CHAT, agent: AGENT.slice(0, 16) + CAP, ...(DEVICE_KEY ? { keyId: DEVICE_KEY.keyId } : {}) }));
     // Proxies drop idle WebSockets. The literal string matters: Cloudflare answers it without waking the relay.
     hb = setInterval(() => {
       if (Date.now() - lastPong > 60000) { ws.terminate(); return; }

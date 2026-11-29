@@ -2,7 +2,7 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-11-29
 
 Your agent can answer simple questions by itself, safely. Humans still approve decisions, and nothing asks your agent to act without you.
 
@@ -15,6 +15,7 @@ Your agent can answer simple questions by itself, safely. Humans still approve d
 - **Action requests** open a pop-up (Deny, Allow once; no "always") on macOS and Windows, whatever `SLOPSTREAM_GATE` is set to.
 - **A trust-ramp offer** after five answers you let through.
 - **A red-team corpus** (70 hostile and benign messages) and an opt-in smoke test against a real agent.
+- With someone on 0.5: ordinary typed messages still work, proposals are refused with a next step, and no mode notes are sent (a 0.6 bridge adds `-c2` to the agent name it shows its peers, so the others can tell).
 - [Answering by itself](./docs/autonomy.md).
 
 ### Changed
