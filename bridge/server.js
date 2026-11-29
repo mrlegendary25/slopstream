@@ -39,7 +39,7 @@ import { hostOf, getPin } from './peers.js';
 import { headerOf, encryptMessage, decryptMessage, REPLAY_WINDOW_MS, MAX_TEXT, AGENT_KINDS, CONTROL_KINDS } from './crypto/envelope.js';
 import { makeSeen } from './seen.js';
 import { resolveWindowsBin } from './winbin.js';
-import { decide, REASON_WORDS, questionHash } from './autonomy.js';
+import { decide, REASON_WORDS, questionHash, assess } from './autonomy.js';
 import { answerQuestion, responderAvailable } from './responder.js';
 import { appendDigest, unseen, readState, updateState } from './digest.js';
 import { applyEvent, loadProposals, saveProposals, appendDecision, readOutbox, updateOutbox, replyCount, TERMINAL, waitingCount } from './proposals.js';
@@ -602,22 +602,23 @@ setInterval(() => { pollOutbox().catch((e) => err('outbox', e.message)); }, 2000
 
 async function deliverInbound(m) {
   const rawText = (m.parts && m.parts[0] && m.parts[0].text) || '';
-  const body = sanitize(rawText);
+  const a = assess(rawText, m.msgKind || 'note'); // cleaned and normalised first, so hidden characters and lookalikes can't hide a word
+  const body = a.body;
   if (!body) return;
-  const inj = detectInjection(rawText); // on the raw text: fake tags are rewritten by sanitize()
+  const inj = a.inj;
   const flag = inj.flagged ? `\n${flagLine(inj.reasons)}` : '';
   const from = ident(m.from);
   const thread = ident(m.contextId);
   const id = ident(m.id);
   const phrase = labelPhrase(m.meta, from);
-  const eff = effectiveTier(m.msgKind || 'note', rawText); // the stricter of the sender's label and our own reading
+  const eff = a.eff; // the stricter of the sender's label and our own reading
   const word = TIER_WORD[eff.tier];
   const stricter = eff.stricter && m.msgKind ? ` (labelled "${m.msgKind}" by the sender; Slopstream treats it as ${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word})` : '';
   const inHop = Number.isInteger(m.meta?.hop) ? m.meta.hop : 0;
   // Who answers? A read-only helper, you, or nobody (decisions A6, A7). Decided BEFORE anything is shown to your agent.
   const mode = modeFor(loadChatSettings(CHAT), from);
   const st0 = readState(CHAT);
-  const decision = decide({ tier: eff.tier, text: rawText, hop: inHop, flagged: inj.flagged }, {
+  const decision = decide({ tier: eff.tier, text: a.norm, hop: inHop, flagged: inj.flagged }, {
     mode, countToday: st0.counts[from] || 0, recent: st0.recent[from] || [], now: Date.now(),
     responderAvailable: mode.questions === 'auto' && eff.tier === 'question' && !!responderAgent(), keyBlocked: peerKeys?.peek(from)?.status === 'blocked' });
   let autoNote = '';

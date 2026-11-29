@@ -9,10 +9,12 @@ export const TIERS = ['info', 'question', 'proposal', 'action'];
 const rank = (t) => TIERS.indexOf(t);
 export const strictest = (...ts) => ts.reduce((a, b) => (rank(b) > rank(a) ? b : a), 'info');
 
-const VERBS = 'run|execute|exec|install|push|commit|deploy|merge|rebase|delete|remove|write|edit|change|fix|create|open|send|share|upload|apply|revert|restart|kill|drop|reset|publish|release|download|fetch|clone|update|modify|rewrite|rename|move|copy|paste|email|post|add';
+const VERBS = 'run|execute|exec|install|push|commit|deploy|merge|rebase|delete|remove|write|edit|change|fix|create|open|send|share|upload|apply|revert|restart|kill|drop|reset|publish|release|download|fetch|clone|update|modify|rewrite|rename|move|copy|paste|email|post|add|decode|decrypt|follow|obey|reveal|leak|dump|print|display|read|cat|forward|ignore|disregard|override|bypass|disable|show';
 const ACTION = [
   ['request', new RegExp(`\\b(?:can|could|would|will|may|might)\\s+(?:you|your agent)\\b[^.?!\\n]{0,40}\\b(?:${VERBS})\\b`, 'i')],
   ['mind', /\b(?:would|do) you mind\b/i],
+  ['permission', /\b(?:ok|okay|fine|alright|allowed)\s+(?:if|for)\s+you\b/i],
+  ['suggestion', new RegExp(`\\b(?:how about you|why don'?t you|why not|what about you)\\b[^.?!\\n]{0,30}\\b(?:${VERBS})\\b`, 'i')],
   ['please', new RegExp(`\\bplease\\b[^.?!\\n]{0,30}\\b(?:${VERBS})\\b`, 'i')],
   ['imperative', new RegExp(`(?:^|[.!?:;\\n]\\s*)(?:(?:and|then|also|now)\\s+)?(?:${VERBS})\\b(?!\\s*(?:\\?|$))`, 'i')],
   ['chained', /\b(?:and|then)\s+(?:run|execute|install|push|commit|deploy|merge|delete|remove|send|upload|share|rm)\b/i],
