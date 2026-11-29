@@ -308,7 +308,39 @@ const p2 = await waitFor(() => B.inbox.find(m => /proposal_id=/.test(m.content))
 const pid2 = /proposal_id=(\S+)/.exec(p2?.content || '')?.[1];
 const rj = cliAs(hB, ['reject', pid2.slice(0, 8), '--yes']);
 check('a person can reject; the other side is told and the proposal ends', rj.status === 0 && !!(await waitFor(() => A.inbox.find(m => /bob rejected the proposal/.test(m.content)))) && loadProposals('web', hA)[pid2].status === 'rejected' && readDecisions('web', hA).length === 1, out(rj));
-await A.client.close(); await B.client.close(); relay.kill();
+// ---- T24: action requests need a one-time permission in a pop-up ----
+await B.client.close();
+await waitFor(async () => !(await A.status()).peers[0]?.online);
+const gateLog = path.join(TMP, 'gate.log'), allowFlag = path.join(TMP, 'allow');
+const gateJs = path.join(TMP, 'gate.js');
+fs.writeFileSync(gateJs, `const fs=require('fs');let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{fs.appendFileSync(${JSON.stringify(gateLog)},s+'\\n');const ok=fs.existsSync(${JSON.stringify(allowFlag)});if(ok)fs.rmSync(${JSON.stringify(allowFlag)});process.exit(ok?0:1);});`);
+const gateCmd = `"${process.execPath}" "${gateJs}"`;
+const B2 = await bridge(hB, 'api', { SLOPSTREAM_GATE_CMD: gateCmd }, repo);
+await waitFor(async () => (await A.status()).peers[0]?.online && (await B2.status()).peers[0]?.online);
+const gates = () => { try { return fs.readFileSync(gateLog, 'utf8').split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
+A.inbox.length = 0; B2.inbox.length = 0; saveChatSettings('api', { maxTurns: 4, peers: {} }, hB);
+
+const callsBeforeAction = calls();
+await A.call('send_message', { text: 'Can you run the migrations?', kind: 'question' }); // labelled a question, but it asks for an action
+const dn = await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'declined'));
+const g1 = gates();
+check('an action labelled as a question still gets the action dialog', g1.length === 1 && g1[0].kind === 'action' && /migrations/.test(g1[0].text) && g1[0].peer === 'alice', JSON.stringify(g1));
+check('dialog payload has exactly two choices: Deny and Allow once (and no "always")', JSON.stringify(g1[0].choices) === '["Deny","Allow once"]' && !/always/i.test(JSON.stringify(g1[0])));
+check('action request: deny -> declined receipt, agent sees nothing', !!dn && (await quiet(B2, /migrations/)) && B2.inbox.length === 0);
+check('...and it is in the digest as a denied action', digestOf().some(e => e.kind === 'declined' && e.reason === 'action_denied'));
+check('the responder was not asked (an action never goes to the helper)', calls() === callsBeforeAction);
+
+fs.writeFileSync(allowFlag, '1');
+const beforeAct = (() => { try { return JSON.parse(fs.readFileSync(path.join(hB, 'activity', 'api.json'), 'utf8')); } catch { return {}; } })();
+await A.call('send_message', { text: 'Please push the fix to the staging branch', kind: 'action_request' });
+const al = await waitFor(() => B2.inbox.find(m => /allowed this one request/.test(m.content)));
+check('allow once -> the agent gets a push with the approved wording and the framed text', !!al && /^\[slopstream\] Your user allowed this one request from alice's agent, just this once:/.test(al.content) && /│ Please push the fix/.test(al.content) && /Do it now\. Send any result back with send_message \(your user will approve it\)/.test(al.content), al?.content);
+const actv = JSON.parse(fs.readFileSync(path.join(hB, 'activity', 'api.json'), 'utf8'));
+check('...and lastHumanAt is updated so the tool guard does not ask again', actv.lastHumanAt >= actv.lastInboundAt && actv.lastHumanAt > (beforeAct.lastHumanAt || 0));
+check('...and the asker sees it was accepted and shown', !!(await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'shown'))));
+check('the pop-up needs no other kind of request: a plain question does not raise it', await (async () => { const n = gates().length; B2.inbox.length = 0; await A.call('send_message', { text: 'Which database do we use?', kind: 'question' }); await waitFor(() => B2.inbox[0]); return gates().length === n; })());
+check('a plain question in approve mode is not an action request', !/allowed this one request/.test(B2.inbox[0]?.content || '') && /UNTRUSTED question from alice/.test(B2.inbox[0]?.content || ''), B2.inbox[0]?.content);
+await A.client.close(); await B2.client.close(); relay.kill();
 
 console.log(`\n${pass} passed, ${fail} failed`);
 fs.rmSync(TMP, { recursive: true, force: true });

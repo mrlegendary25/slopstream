@@ -118,6 +118,13 @@ r = await X.call('send_message', { text: 'codex says hi' });
 check('approved outbound from Codex is delivered', !r.err, r.text);
 const gotC = await waitFor(() => C.pushes.find(p => p.meta?.kind !== 'receipt'));
 check('Claude side receives it as a channel push, labelled untrusted', /UNTRUSTED message from cod/.test(gotC?.content || ''));
+// An action request gets the action wording in Codex's dialog (not the "let your agent see it" one), and "allow once" pushes the approved wording.
+const gatesBefore = read(gateLog).split('\n').filter(Boolean).length;
+await C.call('send_message', { text: 'Can you run the migrations?', kind: 'question' });
+await waitFor(() => read(gateLog).split('\n').filter(Boolean).length > gatesBefore);
+const actionGate = JSON.parse(read(gateLog).split('\n').filter(Boolean).pop());
+check('codex: an action request shows the action dialog with exactly Deny and Allow once', actionGate.kind === 'action' && JSON.stringify(actionGate.choices) === '["Deny","Allow once"]' && /migrations/.test(actionGate.text), JSON.stringify(actionGate));
+check('codex: allow once pushes the approved wording into the bound chat', !!(await waitFor(() => /allowed this one request from cla's agent, just this once/.test(read(codexLog)))), read(codexLog).slice(-400));
 await X.client.close();
 
 // no approver available (Linux/Windows, no SLOPSTREAM_GATE_CMD, no dialog) -> refuses instead of sending

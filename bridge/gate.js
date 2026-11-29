@@ -95,30 +95,36 @@ function runPowerShellDialog(body, title, timeoutMs) {
   });
 }
 
+// The only two buttons an action request ever has. There is no "always" anywhere (decision A5).
+export const ACTION_CHOICES = ['Deny', 'Allow once'];
+
 export function makeGate({ mode = 'off', cmd = '', timeoutSec = 120 } = {}) {
   let chain = Promise.resolve(); // one dialog at a time, in arrival order
 
   async function run(req) {
     const peer = clean(req.peer || 'your friend');
     const text = shorten(req.text || '');
-    if (cmd) return runCmd(cmd, { kind: req.kind, peer, text: clean(req.text || ''), ...(req.what ? { what: clean(req.what) } : {}) }, (timeoutSec + 10) * 1000);
+    if (cmd) return runCmd(cmd, { kind: req.kind, peer, text: clean(req.text || ''), ...(req.what ? { what: clean(req.what) } : {}), ...(req.kind === 'action' ? { choices: ACTION_CHOICES } : {}) }, (timeoutSec + 10) * 1000);
     const secret = req.kind === 'secret';
+    const action = req.kind === 'action';
     const outbound = req.kind === 'outbound' || secret;
-    const body = secret
+    const body = action
+      ? `${peer}'s agent asks your agent to:\n\n${text}\n\nThis is text from another person's AI agent. If you allow it, your agent will do this one thing, once. Nothing is allowed in advance.`
+      : secret
       ? `Your agent wants to send what looks like ${clean(req.what || 'a secret')} to ${peer}'s agent.\n\nSend anyway?`
       : outbound
       ? `Your agent wants to send this message to ${peer}'s agent:\n\n${text}\n\nSend it?`
       : `${peer}'s agent sent this message (untrusted text from another AI agent):\n\n${text}\n\nLet your agent see it?`;
-    const title = secret ? 'Slopstream: this message may contain a secret' : outbound ? 'Slopstream: approve outgoing message' : 'Slopstream: approve incoming message';
+    const title = action ? 'Slopstream: action request' : secret ? 'Slopstream: this message may contain a secret' : outbound ? 'Slopstream: approve outgoing message' : 'Slopstream: approve incoming message';
     let r;
     if (process.platform === 'darwin') {
       const args = [];
       for (const line of DIALOG_SCRIPT(timeoutSec)) args.push('-e', line);
-      args.push(body, title, outbound ? "Don't send" : 'Decline', secret ? 'Send anyway' : outbound ? 'Send' : 'Show to my agent');
+      args.push(body, title, action ? ACTION_CHOICES[0] : outbound ? "Don't send" : 'Decline', action ? ACTION_CHOICES[1] : secret ? 'Send anyway' : outbound ? 'Send' : 'Show to my agent');
       r = await runOsascript(args, (timeoutSec + 15) * 1000);
     } else if (process.platform === 'win32') {
       // MessageBox only offers Yes/No, so the action is spelled out in the body instead of on the buttons.
-      const q = outbound ? 'Send it?  (Yes = send, No = do not send)' : 'Let your agent see it?  (Yes = show, No = decline)';
+      const q = action ? 'Allow it once?  (Yes = allow once, No = deny)' : outbound ? 'Send it?  (Yes = send, No = do not send)' : 'Let your agent see it?  (Yes = show, No = decline)';
       r = await runPowerShellDialog(`${body}\n\n${q}`, title, (timeoutSec + 15) * 1000);
     } else {
       return { approved: false, via: 'unavailable', reason: 'native approval pop-ups only work on macOS and Windows. Set SLOPSTREAM_GATE_CMD to your own approver, or SLOPSTREAM_GATE=off to rely on the agent\'s own permission prompts.' };
@@ -134,6 +140,14 @@ export function makeGate({ mode = 'off', cmd = '', timeoutSec = 120 } = {}) {
     confirmSecret(req) {
       if (!cmd && process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve({ approved: false, via: 'unavailable', reason: 'no way to ask a person here' });
       const p = chain.then(() => run({ ...req, kind: 'secret' })).catch((e) => ({ approved: false, via: 'error', reason: String(e && e.message || e) }));
+      chain = p.then(() => {}, () => {});
+      return p;
+    },
+    // An action request (a peer's agent asks YOUR agent to do something). Always asked, whatever SLOPSTREAM_GATE says, because the alternative
+    // is no human at all. { approved, via } as usual; via 'unavailable' means nothing here can show a dialog.
+    askAction(req) {
+      if (!cmd && process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve({ approved: false, via: 'unavailable', reason: 'no way to ask a person here' });
+      const p = chain.then(() => run({ ...req, kind: 'action' })).catch((e) => ({ approved: false, via: 'error', reason: String(e && e.message || e) }));
       chain = p.then(() => {}, () => {});
       return p;
     },

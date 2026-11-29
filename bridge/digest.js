@@ -43,13 +43,14 @@ export function formatDigest(entries, { proposalsWaiting = 0 } = {}) {
   const by = (kind) => entries.filter((e) => e.kind === kind);
   const lines = [];
   const peers = (list) => [...new Set(list.map((e) => e.peer))].map((p) => `${p}'s agent`).join(' and ');
-  const answered = by('auto_answer'), declined = by('declined'), escalated = by('escalated');
+  const answered = by('auto_answer'), denied = by('declined').filter((e) => e.reason === 'action_denied'), declined = by('declined').filter((e) => e.reason !== 'action_denied'), escalated = by('escalated');
   if (answered.length) {
     lines.push(`While you were working, your agent answered ${answered.length} question${answered.length > 1 ? 's' : ''} from ${peers(answered)}:`);
     for (const e of answered) lines.push(`  • ${e.peer} asked: "${e.q}" → "${e.a}"`);
     lines.push('Nothing was agreed.');
   }
   if (declined.length) lines.push(`Declined ${declined.length} question${declined.length > 1 ? 's' : ''} from ${peers(declined)} (questions are off for them).`);
+  if (denied.length) lines.push(`You denied ${denied.length} action request${denied.length > 1 ? 's' : ''} from ${peers(denied)}. Nothing was done.`);
   if (escalated.length) lines.push(`${escalated.length} question${escalated.length > 1 ? 's' : ''} from ${peers(escalated)} could not be answered automatically and ${escalated.length > 1 ? 'were' : 'was'} shown to you.`);
   if (proposalsWaiting) lines.push(`${proposalsWaiting} proposal${proposalsWaiting > 1 ? 's are' : ' is'} waiting for you: slopstream proposals`);
   return lines.join('\n');
