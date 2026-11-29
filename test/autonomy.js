@@ -191,6 +191,7 @@ const A = await bridge(hA, 'web'), B = await bridge(hB, 'api', {}, repo);
 await waitFor(async () => { const x = (await A.status()).peers[0], y = (await B.status()).peers[0]; return x?.online && y?.online && x.encrypted && y.encrypted; });
 const setBob = (m) => saveChatSettings('api', { peers: { alice: m } }, hB);
 const digestOf = () => { try { return fs.readFileSync(path.join(hB, 'chats', 'api.digest.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
+const readCalls = () => { try { return fs.readFileSync(callsFile, 'utf8'); } catch { return ''; } };
 const calls = () => { try { return fs.readFileSync(callsFile, 'utf8').split('\n').filter(l => l && !l.includes('"argv":["--version"]')).length; } catch { return 0; } }; // the availability probe (--version) doesn't count
 const fromBob = (a, re) => a.inbox.find(m => re.test(m.content));
 const quiet = async (b, re) => { await sleep(1500); return !fromBob(b, re); };
@@ -201,7 +202,7 @@ const q1 = await A.call('send_message', { text: 'Where is login handled?', kind:
 const got1 = await waitFor(() => fromBob(A, /src\/auth\.js/));
 check('auto question answered by the fake responder reaches the peer labelled auto', !q1.err && !!got1 && /answered automatically by bob's read-only agent/.test(got1.content) && /UNTRUSTED message from bob/.test(got1.content), JSON.stringify(A.inbox));
 check('...bob\'s agent was never shown the question', B.inbox.length === 0, JSON.stringify(B.inbox));
-check('...the responder ran once, with the question on stdin and a read-only tool set', calls() === 1 && /Where is login handled\?/.test(fs.readFileSync(callsFile, 'utf8')) && /Read,Grep,Glob/.test(fs.readFileSync(callsFile, 'utf8')), `${calls()} ${fs.readFileSync(callsFile, 'utf8').slice(0, 600)}`);
+check('...the responder ran once, with the question on stdin and a read-only tool set', calls() === 1 && /Where is login handled\?/.test(readCalls()) && /Read,Grep,Glob/.test(readCalls()), `${calls()} ${readCalls().slice(0, 600)}`);
 const rc = (await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'read')));
 check('the asker\'s receipt shows the question was read', !!rc);
 const d1 = digestOf();

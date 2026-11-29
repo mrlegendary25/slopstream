@@ -108,8 +108,13 @@ let running = false; const waiting = [];
 const slot = () => new Promise((resolve) => { if (!running) { running = true; resolve(true); } else if (waiting.length < MAX_WAITING) waiting.push(resolve); else resolve(false); });
 const release = () => { const next = waiting.shift(); if (next) next(true); else running = false; };
 
+// `<agent> --version`, the way the helper itself will start it (on Windows an npm-installed agent is a .cmd shim, which spawnSync can't run directly).
+function defaultProbe(cmd, args) {
+  if (process.platform === 'win32') { const r = resolveWindowsBin(cmd); if (!r) return { status: null, error: new Error('not found') }; return spawnSync(r.file, [...r.args, ...args], { encoding: 'utf8', timeout: 8000 }); }
+  return spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000 });
+}
 // Which agent can run the helper: the preferred one if it is installed, else the other, else none.
-export function responderAvailable({ prefer = 'claude', env = process.env, run: runCmd = (c, a) => spawnSync(c, a, { encoding: 'utf8', timeout: 8000 }) } = {}) {
+export function responderAvailable({ prefer = 'claude', env = process.env, run: runCmd = defaultProbe } = {}) {
   const ok = (name) => { try { const r = runCmd(binFor(name, env), ['--version']); return !!r && !r.error && r.status === 0; } catch { return false; } };
   return (prefer === 'codex' ? ['codex', 'claude'] : ['claude', 'codex']).find(ok) || null;
 }
