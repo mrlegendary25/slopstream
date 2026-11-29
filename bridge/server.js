@@ -32,7 +32,7 @@ import { VERSION } from './version.js';
 import { sanitize, frameBody } from './inbound.js';
 import { detectInjection, flagLine } from './injection.js';
 import { readActivity, writeActivity, turnCount, nextHop } from './activity.js';
-import { loadChatSettings } from './chat-settings.js';
+import { loadChatSettings, modeFor } from './chat-settings.js';
 import { loadDeviceKey } from './keys-local.js';
 import { makePeerKeys, REFRESH_MS } from './peerkeys.js';
 import { hostOf, getPin } from './peers.js';
@@ -185,7 +185,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       peers: state.peers.map(p => {
         const ks = peerKeys?.peek(p.user); const pin = cfg ? getPin(hostOf(cfg.relay), p.user, defaultHome()) : null;
         return { user: p.user, chat: p.chat, online: p.online, agent: p.agent,
-          encrypted: !!DEVICE_KEY && ks?.status === 'ok', verified: !!pin?.verified && !pin?.changed, keyChanged: ks?.status === 'blocked' || !!pin?.changed };
+          encrypted: !!DEVICE_KEY && ks?.status === 'ok', verified: !!pin?.verified && !pin?.changed, keyChanged: ks?.status === 'blocked' || !!pin?.changed, mode: modeFor(loadChatSettings(CHAT), p.user) };
       }),
       // Convenience fields for the common 2-person case; with >1 peer, use `peers` and pass "to" on send_message.
       linkedTo: state.peers[0] ? { user: state.peers[0].user, chat: state.peers[0].chat } : null,
@@ -240,7 +240,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
     const threadId = args.thread_id ? String(args.thread_id) : null;
     const th = threadId ? threads.get(threadId) : null;
     const act = readActivity(CHAT);
-    const maxTurns = loadChatSettings(CHAT).maxTurns;
+    const maxTurns = modeFor(loadChatSettings(CHAT), target.user).maxTurns;
     const turns = th ? turnCount({ sentAt: th.sentAt, lastHumanAt: act.lastHumanAt || 0, now: Date.now() }) : 0;
     if (turns >= maxTurns) {
       logLine({ dir: 'out', to: target.user, blocked: true, reason: 'turn_limit', thread: threadId });

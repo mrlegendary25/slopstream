@@ -13,7 +13,8 @@ import { RelayError, explain } from './errors.js';
 import { detectAgents, chooseAgent, describeChoice } from './agents.js';
 import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
-import { runDoctor } from './doctor.js';
+import { runDoctor, readFolder } from './doctor.js';
+import { loadChatSettings, saveChatSettings, modeFor, loosens, QUESTION_MODES, MODE_LIMITS, QUIET_RE } from './chat-settings.js';
 import { readLog, formatEntry, parseSince, clearLogs, logFiles } from './history.js';
 import { ensureKeys, keysProblem, loadLocalKeys, fetchDeviceList, linkThisDevice, approveDeviceLink, removeFromDeviceList, buildDeviceList, deviceEntry, deviceLabel, saveLocalKeys, publishDeviceList } from './keys-local.js';
 import { newInviteSecret, fragmentFor, saveInviteSecret, deleteInviteSecret, sweepInviteSecrets, parseInvite, verifyJoiner } from './verified.js';
@@ -24,7 +25,7 @@ import { demoUp, demoStatus, demoPeer, demoDown } from './demo.js';
 const args = process.argv.slice(2);
 const yes = args.includes('--yes');
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 && i + 1 < args.length ? args[i + 1] : undefined; };
-const optVals = new Set(['peer', 'since', 'relay', 'agent', 'chat', 'home', 'a', 'b', 'c', 'port', 'dir', 'side', 'linger', 'to', 'relay-data'].map(n => args.indexOf(`--${n}`)).filter(i => i >= 0).map(i => i + 1));
+const optVals = new Set(['peer', 'since', 'relay', 'agent', 'chat', 'home', 'a', 'b', 'c', 'port', 'dir', 'side', 'linger', 'to', 'relay-data', 'turns', 'budget', 'snippet-lines', 'quiet'].map(n => args.indexOf(`--${n}`)).filter(i => i >= 0).map(i => i + 1));
 const pos = args.filter((a, i) => !a.startsWith('--') && !optVals.has(i));
 const [cmd, ...rest] = pos;
 const die = (m) => { console.error(m); process.exit(1); };
@@ -346,6 +347,42 @@ async function main() {
       console.log(r.t === 'paired' ? `Linked: ${v.chat} <-> ${r.members.map(p => `${p.user}/${p.chat}`).join(', ')}` : 'Denied.');
       ws.close(); break;
     }
+    case 'mode': {
+      // slopstream mode [chat] [@user] [questions approve|auto|off] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM|none] [guard on|off]
+      const toks = [...rest]; let chat = null, peer = null; const patch = {}; let guard;
+      if (toks[0] && !toks[0].startsWith('@') && !['questions', 'guard'].includes(toks[0])) chat = toks.shift();
+      while (toks.length) {
+        const t = toks.shift();
+        if (t.startsWith('@')) peer = t.slice(1);
+        else if (t === 'questions') { const v = toks.shift(); if (!QUESTION_MODES.includes(v)) die(`questions must be one of: ${QUESTION_MODES.join(', ')} (you gave "${v || ''}").`); patch.questions = v; }
+        else if (t === 'guard') { const v = toks.shift(); if (!['on', 'off'].includes(v)) die(`guard must be on or off (you gave "${v || ''}").`); guard = v === 'on'; }
+        else die(`I don't know what "${t}" means here.\n  → usage: slopstream mode [chat] [@user] [questions approve|auto|off] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM|none] [guard on|off]`);
+      }
+      const num = (flag, key, label) => { const v = opt(flag); if (v === undefined) return; const n = Number(v); const [lo, hi] = MODE_LIMITS[key];
+        if (!Number.isInteger(n) || n < lo || n > hi) die(`--${flag} must be a whole number from ${lo} to ${hi} (you gave "${v}").`); patch[key] = n; };
+      num('turns', 'maxTurns'); num('budget', 'dailyBudget'); num('snippet-lines', 'snippetLines');
+      const q = opt('quiet');
+      if (q !== undefined) { if (q === 'none') patch.quietHours = null; else if (QUIET_RE.test(q)) patch.quietHours = q; else die(`--quiet must look like 22:00-08:00, or "none" (you gave "${q}").`); }
+      if (!chat) chat = readFolder(process.cwd())?.chat || defaultChat(process.cwd());
+      if (peer !== null && !/^[a-zA-Z0-9._-]{1,40}$/.test(peer)) die(`"${peer}" is not a valid username.`);
+      const settings = loadChatSettings(chat);
+      const cur = modeFor(settings, peer || '');
+      const describe = (label, m) => `  ${label.padEnd(14)} questions ${m.questions}, up to ${m.maxTurns} turns, ${m.dailyBudget} automatic answers a day, ${m.snippetLines} code lines, quiet hours ${m.quietHours || 'none'}`;
+      if (!Object.keys(patch).length && guard === undefined) {
+        console.log(`Modes for chat "${chat}" (tool guard ${settings.guard ? 'on' : 'off'}):`);
+        console.log(describe('everyone else', modeFor(settings, '')));
+        for (const p of Object.keys(settings.peers)) console.log(describe(`@${p}`, modeFor(settings, p)));
+        break;
+      }
+      const loose = Object.entries(patch).some(([k, v]) => loosens(k, cur[k], v)) || (guard !== undefined && loosens('guard', settings.guard, guard));
+      if (loose) requireHuman('mode (this loosens a setting)');
+      if (patch.questions === 'auto') { const inst = detectAgents().installed; if (!inst.claude && !inst.codex) die('Automatic answers need Claude Code or Codex installed.\n  → Install one, then try again.'); }
+      if (peer) settings.peers[peer] = { ...settings.peers[peer], ...patch }; else settings.default = { ...settings.default, ...patch };
+      if (guard !== undefined) settings.guard = guard;
+      saveChatSettings(chat, settings);
+      console.log(`Saved. ${peer ? `@${peer}` : 'Everyone else'} in "${chat}":\n${describe('', modeFor(settings, peer || '')).trim()}${guard !== undefined ? `\n  tool guard ${guard ? 'on' : 'off'}` : ''}`);
+      break;
+    }
     case 'verify': {
       requireHuman('verify');
       const peer = (rest[0] || '').replace(/^@/, '');
@@ -523,6 +560,7 @@ usage: slopstream <command>
   approve <code> [--yes]             let in someone who used your invite (also later, after you closed link)
   deny <code>                        refuse such a request, or withdraw an invite nobody used
   links                              your links, and who is online in each
+  mode [chat] [@user] questions approve|auto|off ...   what your agent may do by itself, per person (no arguments: show them)
   verify <user>                      compare the safety number with someone (do it on a call or in person)
   account delete                     delete your account on the relay and everything it holds about you
   history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]
