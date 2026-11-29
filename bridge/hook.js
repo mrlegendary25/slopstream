@@ -49,7 +49,7 @@ export function decide({ tool, input, home, cwd, settings, activity }) {
 }
 
 // A channel push that Claude Code may report as a prompt is not a person typing.
-export const isChannelPush = (p) => /<channel\b[^>]*source="slopstream"/.test(String(p)) || /\[UNTRUSTED message from /.test(String(p));
+export const isChannelPush = (p) => /<channel\b[^>]*source="slopstream"/.test(String(p)) || /\[UNTRUSTED (?:message|question|proposal|action request) from /.test(String(p));
 
 async function main() {
   const [mode, ...rest] = process.argv.slice(2);
