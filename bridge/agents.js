@@ -44,3 +44,42 @@ export async function chooseAgent({ flag, detected, isTTY = false, ask = async (
 }
 
 export const describeChoice = ({ agent, why }) => `Using ${nameOf(agent)} for this folder (${why}). To use another: --agent ${agent === 'claude' ? 'codex' : 'claude'} (see: slopstream agents)`;
+
+// ---- how a manifest reads in `slopstream agents` and in docs/agents.md (one place, so the table and the docs never disagree) ----
+export function inboundText(m) {
+  const paths = m.inbound.filter((p) => p !== 'notify');
+  return paths.join(' → ') + (m.inbound.includes('notify') ? ' + notify' : '');
+}
+export const approvalText = (m) => (m.approval === 'agent' ? 'agent' : 'pop-up');
+export const guardText = (m) => (m.guard === 'hook' ? 'hook' : '-');
+
+// One row per adapter: what this machine has, and what the adapter declares.
+export function agentRows({ detected = detectAgents() } = {}) {
+  return listAdapters().map((a) => ({
+    id: a.id, name: a.name, installed: detected.installed[a.id]?.text || null, level: a.manifest.level,
+    inbound: inboundText(a.manifest), approval: approvalText(a.manifest), guard: guardText(a.manifest), autoAnswers: !!a.manifest.responder,
+    testedVersion: a.manifest.testedVersion,
+  }));
+}
+
+export function renderAgents(rows) {
+  const head = ['Agent', 'Installed', 'Level', 'Inbound', 'Approval', 'Guard', 'Auto answers'];
+  const body = rows.map((r) => [r.name, r.installed || '-', r.level, r.inbound, r.approval, r.guard, r.autoAnswers ? 'yes' : 'no']);
+  const w = head.map((h, i) => Math.max(h.length, ...body.map((r) => String(r[i]).length)));
+  const line = (r) => r.map((c, i) => String(c).padEnd(w[i])).join('  ').trimEnd();
+  return [line(head), ...body.map(line)].join('\n');
+}
+
+// Decision G3 and G7. An adapter that can't show a message to the person first relies on the bridge's pop-up, which Linux doesn't have.
+// Codex and generic already worked this way before adapters existed, so for them this is a warning; every newer adapter is refused.
+const BEFORE_ADAPTERS = new Set(['codex', 'generic']);
+export function initNotes(adapter, { env = process.env, platform = process.platform } = {}) {
+  const warnings = []; let refuse = null;
+  if (adapter.manifest.level === 'experimental') warnings.push(`${adapter.name} support is experimental: part of the safety rules depends on the model following them. Read docs/agents.md before relying on it.`);
+  if (adapter.manifest.approval === 'native' && platform === 'linux' && !env.SLOPSTREAM_GATE_CMD) {
+    const msg = "this agent needs approval pop-ups, which Linux doesn't have yet: set SLOPSTREAM_GATE_CMD to your own approver";
+    if (BEFORE_ADAPTERS.has(adapter.id)) warnings.push(`On Linux, ${msg} (until then incoming and outgoing messages are refused, not delivered).`);
+    else refuse = msg;
+  }
+  return { warnings, refuse };
+}
