@@ -12,6 +12,7 @@ import { runInit } from './init.js';
 import { maybeNotifyUpdate } from './update-check.js';
 import { RelayError, explain } from './errors.js';
 import { detectAgents, chooseAgent, describeChoice } from './agents.js';
+import { responderAvailable } from './responder.js';
 import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
 import { runDoctor, readFolder } from './doctor.js';
@@ -379,7 +380,7 @@ async function main() {
       }
       const loose = Object.entries(patch).some(([k, v]) => loosens(k, cur[k], v)) || (guard !== undefined && loosens('guard', settings.guard, guard));
       if (loose) requireHuman('mode (this loosens a setting)');
-      if (patch.questions === 'auto') { const inst = detectAgents().installed; if (!inst.claude && !inst.codex) die('Automatic answers need Claude Code or Codex installed.\n  → Install one, then try again.'); }
+      if (patch.questions === 'auto' && !responderAvailable()) die("Automatic answers need Claude Code installed (Codex isn't verified for this yet).\n  → Install Claude Code, then try again.");
       if (peer) settings.peers[peer] = { ...settings.peers[peer], ...patch }; else settings.default = { ...settings.default, ...patch };
       if (guard !== undefined) settings.guard = guard;
       saveChatSettings(chat, settings);
