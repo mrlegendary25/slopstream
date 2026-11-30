@@ -7,7 +7,7 @@
   },
   "scripts": {
     "relay": "node relay/server.js",
-    "test": "node test/unit.js && node test/crypto.js && node test/core.js && node test/e2e.js && node test/codex.js && node test/group.js && node test/login.js && node test/confirm.js && node test/doctor.js && node test/secrets.js && node test/turns.js && node test/hooks.js && node test/encrypted.js && node test/redteam.js && node test/autonomy.js && node test/admin.js && node test/session.js && node test/chat.js && node test/adapters.js && node test/fallback.js && node test/conformance/run.js --all"
+    "test": "node test/unit.js && node test/crypto.js && node test/core.js && node test/e2e.js && node test/codex.js && node test/group.js && node test/login.js && node test/confirm.js && node test/doctor.js && node test/secrets.js && node test/turns.js && node test/hooks.js && node test/encrypted.js && node test/redteam.js && node test/autonomy.js && node test/admin.js && node test/session.js && node test/chat.js && node test/leader.js && node test/adapters.js && node test/fallback.js && node test/conformance/run.js --all"
   },
   "keywords": [
     "mcp",

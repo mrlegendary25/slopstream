@@ -11,6 +11,7 @@ More agents, and a way in for people who have none. All of the new adapters are 
 - **Antigravity CLI** (Google's replacement for Gemini CLI): MCP server, rules, a guard hook that makes the agent ask before tool calls after a peer's message, and a next-turn nudge for waiting messages.
 - **Cursor**, **OpenCode**, **GitHub Copilot in VS Code** and **Claude Desktop** (inbox only; one global config, so each chat is a `slopstream-<chat>` entry): `init`, `uninit`, rules and doctor checks for each.
 - `slopstream uninit --agent claude-desktop`; a plain `uninit` never touches that global file.
+- **One bridge per chat for apps that start a server twice.** Claude Desktop starts every MCP server twice, and the relay allows one connection per chat, so the copy Claude talked to could be the refused one and always saw an empty inbox. For such adapters the first copy now leads and later copies forward their tool calls to it (and take over if it goes away). Other adapters are unchanged.
 - A per-agent docs page for each, a guide to [writing an adapter](./docs/agents/writing-an-adapter.md), and an "Adapter request" issue template.
 
 ### Changed

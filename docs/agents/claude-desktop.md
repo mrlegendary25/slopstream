@@ -1,6 +1,6 @@
 # Claude Desktop
 
-**Level: experimental. Not yet tested with a real install**: the adapter is written from the docs, and the docs leave important things open.
+**Level: experimental.** Tested by hand on macOS: Claude Desktop starts the server, the server connects to the relay, and the approval pop-up appears. We found that Desktop starts every server twice, which broke the inbox, and added a fix that has not been re-tried in the real app yet. The docs leave other important things open (below).
 
 ## Set up
 ```bash
@@ -14,6 +14,7 @@ slopstream link --agent claude-desktop        # or: slopstream join <link> --age
 - **Guard and automatic answers:** none and off.
 
 ## Limits
+- **Two copies of the server.** Claude Desktop starts every MCP server twice. Slopstream handles it: the first copy for a chat connects to the relay and the second forwards to it (and takes over if the first goes away), so you always see the same inbox. This needs the latest Slopstream; restart Claude Desktop after updating.
 - **No rules file.** The safety rules reach the model only through the MCP `instructions`, and the docs don't say Claude Desktop uses them. That is why this stays experimental: the pop-ups are doing the real work.
 - On Linux (a beta app) the pop-up needs `SLOPSTREAM_GATE_CMD`.
 - A Windows Store install may read a different copy of the config: set `SLOPSTREAM_CLAUDE_DESKTOP_CONFIG` to the file you actually use. See `bridge/adapters/claude-desktop/RESEARCH.md`.

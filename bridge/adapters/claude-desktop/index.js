@@ -18,6 +18,7 @@ export default {
   id: 'claude-desktop',
   name: 'Claude Desktop',
   homepage: 'https://claude.com/download',
+  multiSpawn: true, // Claude Desktop starts every MCP server twice; the bridge elects one leader per chat (bridge/leader.js)
   manifest: {
     level: 'experimental',
     testedVersion: null,
