@@ -12,6 +12,7 @@ This document lists what we protect, who might attack it, what each attacker can
 |---|---|---|
 | Your machine and files | Your agent session (shell, edit and read tools) | The real prize. A tricked agent can do anything you can |
 | Your device token (`sst_…`) | The OS keychain, or `~/.slopstream/config.json` when there is none (hash on the relay) | Lets someone act as you on the relay |
+| Operator tokens (`STATS_TOKEN`, `ADMIN_TOKEN`) | Cloudflare secrets; the operator's machine | `ADMIN_TOKEN` reveals the account list and can suspend people |
 | Message text | In transit through the relay; in `~/.slopstream/log.jsonl` on each side | Often about private code or plans |
 | Who is linked to whom, and when they talk | Relay storage and audit log | Reveals who works with whom |
 | Your GitHub identity | GitHub; the relay keeps your numeric id and login | Others recognise you by it when approving links |
@@ -149,6 +150,7 @@ This includes us for the hosted relay, anyone who takes over its Cloudflare or G
 **Can:**
 - **Can't read message text.** Messages are encrypted on your device to the recipient's device key; the relay routes ciphertext (independent review in progress, see [docs/encryption.md](./docs/encryption.md)). It can still read the envelope: who, when, how big, and which device key.
 - See the link graph and metadata: who talks to whom and when.
+- List every account and its activity (username, GitHub login, sign-up and last-seen dates, device and link counts, version), through the operator account list.
 - Create links without approvals (on a relay without browser confirmation), drop or delay messages, replay a captured message (rejected by the receiver), and serve a misleading join page.
 - Try to **swap keys**: serve the wrong device list, an old one, or a swapped key during device linking. Each is detected (below).
 

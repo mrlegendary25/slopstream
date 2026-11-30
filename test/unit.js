@@ -215,9 +215,9 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-stats-'));
   const kv = new FileKV(d); const day = new Date().toISOString().slice(0, 10);
   kv.put('stats:' + day, { msgs: 3, active: ['some-link-id'] });
-  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../relay/admin.js', import.meta.url)), 'stats'], { env: { ...process.env, DATA_DIR: d }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../relay/admin.js', import.meta.url)), 'stats', '--json'], { env: { ...process.env, DATA_DIR: d }, encoding: 'utf8' });
   let rep = null; try { rep = JSON.parse(r.stdout); } catch { /* checked below */ }
-  check('admin.js stats prints the report from the data dir (counts only)', rep?.wal === 1 && rep.days[0].msgs === 3 && !r.stdout.includes('some-link-id'), r.stdout + r.stderr);
+  check('admin.js stats --json prints the report from the data dir (counts only)', rep?.wal === 1 && rep.days[0].msgs === 3 && !r.stdout.includes('some-link-id'), r.stdout + r.stderr);
   fs.rmSync(d, { recursive: true, force: true });
 }
 

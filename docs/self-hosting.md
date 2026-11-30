@@ -135,8 +135,8 @@ With GitHub login **and** a client secret, the relay asks each person to confirm
 | `IP_CONN_MAX` | `30` | WebSocket connections per IP address per minute |
 | `NEW_ACCOUNT_DAYS` / `GH_MIN_AGE_DAYS` | `7` / `30` | New accounts (made within 7 days, or on a GitHub account under 30 days old) get lower invite, link and request limits |
 | `DEVICE_IDLE_DAYS` | `180` | Devices unused this long are deleted |
-| `ADMIN_TOKEN` | empty (admin routes off) | Turns on `POST /v1/admin/suspend`, `/unsuspend` and `GET /v1/admin/reports` for `Authorization: Bearer <ADMIN_TOKEN>`. On Cloudflare set it with `wrangler secret put`. `node relay/admin.js --remote <url> suspend <user>` uses it (token from the environment) |
-| `STATS_TOKEN` | empty (stats off) | Turns on `GET /v1/stats` for people who send `Authorization: Bearer <STATS_TOKEN>`. On Cloudflare set it with `wrangler secret put` |
+| `ADMIN_TOKEN` | empty (admin routes off) | Turns on `POST /v1/admin/suspend`, `/unsuspend`, `GET /v1/admin/reports` and `GET /v1/admin/accounts?limit=<n>` (one row per person: username, GitHub login, dates, device and link counts, version; never labels or ids) for `Authorization: Bearer <ADMIN_TOKEN>`. On Cloudflare set it with `wrangler secret put`. `node relay/admin.js --remote <url> suspend <user>` and `accounts [--json] [--limit N]` use it (token from the environment, never the command line) |
+| `STATS_TOKEN` | empty (stats off) | Turns on `GET /v1/stats` (counts, plus how many devices and people run each version) for people who send `Authorization: Bearer <STATS_TOKEN>`. `STATS_TOKEN=... node relay/admin.js --remote <url> stats [--json] [--days N]` prints it as tables. On Cloudflare set it with `wrangler secret put` |
 | `AUDIT_MAX_BYTES` / `AUDIT_RETENTION_DAYS` | `10485760` / `30` | Node: when `audit.jsonl` is rotated, and how many days rotated files are kept. Cloudflare: only the retention applies
 | `AUDIT_TEXT` | `1` (`0` in `wrangler.jsonc`) | `0` keeps message text out of the audit log |
 | `MAX_TEXT` | `8000` | Max characters per message |
