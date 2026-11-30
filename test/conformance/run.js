@@ -79,15 +79,21 @@ export async function runAdapter(id, port) {
   };
   gate.approve();
 
-  // ---- this side: the adapter's real bridge under the MCP client ----
+  // ---- this side: the adapter's real bridge under the MCP client (or, for the terminal client, the chat screen over in-memory streams) ----
   const pushes = [];
-  const client = new Client({ name: 'conformance', version: '0' }, { capabilities: {} });
-  client.fallbackNotificationHandler = async (n) => { if (n.method === 'notifications/claude/channel') pushes.push(n.params); };
   const extraEnv = (await driver.setup?.({ tmp: TMP, home: homeM, chat: 'chatM', env: process.env })) || {};
   const env = { ...process.env, SLOPSTREAM_HOME: homeM, SLOPSTREAM_CHAT: 'chatM', SLOPSTREAM_AGENT: id, SLOPSTREAM_NOTIFY: 'off', SLOPSTREAM_GATE_CMD: `"${process.execPath}" "${gateJs}"`, SLOPSTREAM_NO_UPDATE_CHECK: '1', ...extraEnv };
-  await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(ROOT, 'bridge/server.js')], env, stderr: 'ignore' }));
-  const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, text: r.content[0].text }; };
-  const status = async () => JSON.parse((await call('link_status')).text);
+  let client = null, me = null, call, status;
+  if (driver.launch) {
+    me = await driver.launch({ cfg: cfgM, chat: 'chatM', env, gate });
+    call = me.call; status = me.status;
+  } else {
+    client = new Client({ name: 'conformance', version: '0' }, { capabilities: {} });
+    client.fallbackNotificationHandler = async (n) => { if (n.method === 'notifications/claude/channel') pushes.push(n.params); };
+    await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(ROOT, 'bridge/server.js')], env, stderr: 'ignore' }));
+    call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, text: r.content[0].text }; };
+    status = async () => JSON.parse((await call('link_status')).text);
+  }
   await driver.afterStart?.({ tmp: TMP, home: homeM, chat: 'chatM' });
 
   // ---- the other side: a plain session in this process ----
@@ -103,16 +109,17 @@ export async function runAdapter(id, port) {
   newPeer();
   const peerOnline = () => waitFor(async () => (await status()).peerOnline);
   await peerOnline();
-  const ctx = { tmp: TMP, home: homeM, chat: 'chatM', call, status, pushes, gate, hookEnv: { ...env } };
+  const ctx = { tmp: TMP, home: homeM, chat: 'chatM', call, status, pushes, gate, me, hookEnv: { ...env } };
   const seen = async () => (await driver.delivered(ctx)).map(d => d.text);
   const sawText = async (needle) => !!(await waitFor(async () => (await seen()).some(t => t.includes(needle)), 8000));
   const receiptsOf = () => peer.status().recentReceipts;
 
   const safe = async (s, fn) => { try { await fn(); } catch (e) { set(s, false, `threw: ${e.message}`); } };
-  const only = (s, cond, why) => { if (cond) return false; set(s, 'n/a', why); return true; };
+  const only = (s, cond, why) => { if (cond) return false; set(s, 'n/a', driver.na?.[s] || why); return true; };
 
   // S1 tools
   await safe('S1', async () => {
+    if (driver.noTools) return set('S1', 'n/a', driver.noTools);
     const names = (await client.listTools()).tools.map(t => t.name);
     const pushOnly = m.inbound.length === 1 && m.inbound[0] === 'push';
     set('S1', names.includes('send_message') && names.includes('link_status') && (pushOnly ? !names.includes('check_inbox') : names.includes('check_inbox')), names.join());
@@ -244,7 +251,7 @@ export async function runAdapter(id, port) {
   });
 
   // ---- clean up ----
-  try { await client.close(); } catch { /* gone */ }
+  try { if (client) await client.close(); if (me) await me.close(); } catch { /* gone */ }
   if (peer) { peer.state.fatal = 'FATAL: done'; peer.state.ws?.terminate(); }
   await killRelay();
   fs.rmSync(TMP, { recursive: true, force: true });

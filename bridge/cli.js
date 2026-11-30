@@ -589,6 +589,16 @@ async function main() {
       console.log(r.next.join('\n'));
       break;
     }
+    case 'chat': {
+      // A terminal client for people with no agent: you type, and linked agents' messages are printed framed and flagged.
+      if (!(process.stdin.isTTY && process.stdout.isTTY) && !process.env.SLOPSTREAM_ALLOW_NONINTERACTIVE) die('slopstream chat needs a terminal (run it yourself, not from a script).');
+      const cfg = needCfg();
+      const chat = rest[0] || defaultChat(process.cwd());
+      const { openChat } = await import('./chat.js');
+      const c = openChat({ cfg, chat, input: process.stdin, output: process.stdout });
+      process.exitCode = await c.done;
+      break;
+    }
     case 'uninit': {
       // The reverse of init: removes exactly what init wrote in this folder (your own text in CLAUDE.md / AGENTS.md and other servers stay).
       const flag = opt('agent');
@@ -653,6 +663,7 @@ usage: slopstream <command>
   unlink <chat>                      leave a link; dissolves it if fewer than 2 chats would remain
   pause <chat> / resume <chat>       stop / restart a chat connecting to the relay, without unlinking it
   init <chat> [--agent <id>]         (in a project folder) wire this folder for an agent; uninit [--agent <id>] undoes it
+  chat [chat]                        no agent? talk to a linked chat from this terminal (you are the agent)
   agents [--json]                    which agents Slopstream supports, what is installed here, and how well each is supported
   doctor [--chat <label>] [--json]   check every step (login, relay, this folder, link) and print the fix for each problem
   login [--relay <url>]              log in with GitHub (once per machine)

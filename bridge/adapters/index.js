@@ -3,8 +3,9 @@
 import generic from './generic/index.js';
 import claude from './claude/index.js';
 import codex from './codex/index.js';
+import human from './human/index.js';
 
-export const ADAPTERS = { claude, codex, generic };
+export const ADAPTERS = { claude, codex, generic, human };
 
 export const listAdapters = () => Object.values(ADAPTERS);
 export const adapterIds = () => Object.keys(ADAPTERS);

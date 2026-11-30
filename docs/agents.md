@@ -9,6 +9,7 @@ Slopstream works through a small **adapter** for each agent. This page lists wha
 | Claude Code | supported | push | agent | hook | yes | 2.1.326 | 13/13 (1 n/a) | [Quick start](./quickstart) |
 | Codex | supported | queue → inbox + notify | pop-up | - | no | 0.162.1 | 13/13 (1 n/a) | [Codex](./codex) |
 | Generic MCP agent | experimental | inbox + notify | pop-up | - | no | any | 12/12 (2 n/a) | [Using Slopstream](./using) |
+| Terminal client (a person) | supported | push | agent | - | no | any | 10/10 (4 n/a) | [Using Slopstream](./using) |
 
 ## What the columns mean
 
@@ -32,5 +33,9 @@ Slopstream works through a small **adapter** for each agent. This page lists wha
 - **Codex, S10:** this adapter declares no tool guard hook (guard: null).
 - **Generic MCP agent, S10:** this adapter declares no tool guard hook (guard: null).
 - **Generic MCP agent, S13:** this adapter has no rules file; the rules travel in the MCP instructions only.
+- **Terminal client (a person), S1:** a person types commands in a terminal; there are no MCP tools.
+- **Terminal client (a person), S5:** the person is the agent and sees every message; there is no approval step to decline (action requests still get the pop-up: S14).
+- **Terminal client (a person), S10:** this adapter declares no tool guard hook (guard: null).
+- **Terminal client (a person), S13:** there is no agent to give rules to: the person reads each message themselves.
 
 Adapters are reviewed code that ships inside the one `slopstream` package. There is no way to load an adapter from somewhere else at run time, because an adapter runs next to your login and your keys.

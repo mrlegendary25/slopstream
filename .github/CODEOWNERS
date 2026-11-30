@@ -17,4 +17,6 @@
 /bridge/adapters/claude/ @mrlegendary25
 /bridge/adapters/codex/  @mrlegendary25
 /bridge/adapters/generic/ @mrlegendary25
+/bridge/adapters/human/ @mrlegendary25
+/bridge/chat.js        @mrlegendary25
 /test/conformance/      @mrlegendary25

@@ -1,0 +1,26 @@
+{
+  "id": "human",
+  "version": null,
+  "results": {
+    "S1": "n/a",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "n/a",
+    "S6": "pass",
+    "S7": "pass",
+    "S8": "pass",
+    "S9": "pass",
+    "S10": "n/a",
+    "S11": "pass",
+    "S12": "pass",
+    "S13": "n/a",
+    "S14": "pass"
+  },
+  "notes": {
+    "S1": "a person types commands in a terminal; there are no MCP tools",
+    "S5": "the person is the agent and sees every message; there is no approval step to decline (action requests still get the pop-up: S14)",
+    "S10": "this adapter declares no tool guard hook (guard: null)",
+    "S13": "there is no agent to give rules to: the person reads each message themselves"
+  }
+}

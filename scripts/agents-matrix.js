@@ -11,7 +11,7 @@ import { inboundText, approvalText, guardText } from '../bridge/agents.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'docs/agents.md');
 // Where each agent's setup is explained (a page per agent arrives with the adapter; until then the closest page).
-const SETUP = { claude: ['Quick start', './quickstart'], codex: ['Codex', './codex'], generic: ['Using Slopstream', './using'] };
+const SETUP = { claude: ['Quick start', './quickstart'], codex: ['Codex', './codex'], generic: ['Using Slopstream', './using'], human: ['Using Slopstream', './using'] };
 
 function conformance(id) {
   let r; try { r = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/conformance/results', `${id}.json`), 'utf8')); } catch { return { text: 'not run', na: [] }; }
