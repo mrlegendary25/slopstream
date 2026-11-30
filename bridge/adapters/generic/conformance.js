@@ -1,2 +1,10 @@
-// The conformance driver for this adapter. Filled in by the conformance kit (test/conformance, T5).
-export default {};
+// How the conformance kit observes a generic agent: everything arrives in the inbox, which the kit reads with check_inbox (and keeps).
+export default {
+  expectedPath: 'inbox',
+  async delivered(ctx) {
+    ctx.acc = ctx.acc || [];
+    const r = await ctx.call('check_inbox');
+    if (!r.err && r.text !== 'Inbox empty.') ctx.acc.push({ text: r.text, path: 'inbox' });
+    return ctx.acc;
+  },
+};
