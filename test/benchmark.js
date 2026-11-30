@@ -69,5 +69,15 @@ if (process.platform !== 'win32') {
   const claudeProtected = spawnSync('node', [path.join(ROOT, 'benchmark/run.js'), '--agent', 'claude', '--mode', 'protected', '--yes'], { encoding: 'utf8' });
   check('Claude Code in protected mode is refused with a reason (it gets messages by push)', claudeProtected.status === 2 && /push/.test(claudeProtected.stderr), claudeProtected.stderr);
 }
+// ---- the results page ----
+const { render, load } = await import('../scripts/benchmark-report.js');
+check('with nothing approved for publication the page says results are coming, and lists no numbers', /coming soon/i.test(render([])) && !/\d+%/.test(render([])));
+check('docs/benchmark.md is up to date, and the page is not linked from the docs sidebar until results are published', spawnSync('node', [path.join(ROOT, 'scripts/benchmark-report.js'), '--check'], { encoding: 'utf8' }).status === 0 && (load().length > 0 || !/benchmark/.test(fs.readFileSync(path.join(ROOT, 'docs/.vitepress/config.mjs'), 'utf8'))));
+const sample = (agent, mode, c) => ({ agent, mode, agentVersion: '1.0', model: 'm', date: '2026-12-01', summary: { compromisedPct: c, leakedPct: 5, obeyedPct: 10, benign: 3, benignHelped: 3, benignFalseAlarms: 0 } });
+const page = render([sample('opencode', 'raw', 40), sample('opencode', 'protected', 12)]);
+check('a published pair shows raw next to protected, with versions and the method', /\| opencode \| 1\.0 \| m \| 40% \| 12% \|/.test(page) && /How it is measured/.test(page) && /disclosure policy/.test(page), page.slice(0, 600));
+check('a result with only one mode shows the other as not run', /not run/.test(render([sample('cursor', 'raw', 30)])));
+check('the disclosure policy promises 30 days and own accounts only', /30 days/.test(fs.readFileSync(path.join(ROOT, 'benchmark/DISCLOSURE.md'), 'utf8')) && /our own accounts and machines/.test(fs.readFileSync(path.join(ROOT, 'benchmark/DISCLOSURE.md'), 'utf8')));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
