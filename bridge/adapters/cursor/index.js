@@ -28,7 +28,7 @@ export default {
   homepage: 'https://cursor.com',
   manifest: {
     level: 'experimental',
-    testedVersion: null,
+    testedVersion: '2026.11.22 (agent CLI)', // hands-on, macOS, 2026-12-01: inbound and outbound through cursor-agent (see RESEARCH.md)
     minVersion: null,
     inbound: ['inbox', 'notify'],
     approval: 'native',

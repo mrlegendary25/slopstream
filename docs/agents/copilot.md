@@ -1,6 +1,6 @@
 # GitHub Copilot in VS Code
 
-**Level: experimental. Not yet tested with a real install**: the adapter is written from the VS Code and Copilot docs.
+**Level: experimental.** Tested by hand with VS Code 1.148 on macOS: Copilot Chat in Agent mode started the server and `link_status` showed the chat connected. Receiving and sending in a real conversation, Windows and Linux have not been tried yet.
 
 ## Set up
 ```bash
@@ -15,6 +15,8 @@ slopstream link --agent copilot        # or: slopstream join <link> --agent copi
 - **Guard and automatic answers:** none and off. Copilot's agent hooks are still in preview.
 
 ## Limits
+- **One agent per chat:** the server stays connected while VS Code is open, and a second agent on the same chat is refused as a duplicate.
+- **Linux:** put `SLOPSTREAM_GATE_CMD` in the `env` block of the `slopstream-copilot` entry in `.mcp.json`, because VS Code does not pass your shell's environment.
 - The root `.mcp.json` is also what Claude Code reads. Slopstream uses a separate entry name, but don't set up the **same chat** for both agents in one folder: the second connection is refused as a duplicate.
 - On Linux the pop-up needs `SLOPSTREAM_GATE_CMD`.
 - The Copilot CLI is a different adapter that isn't built yet. See `bridge/adapters/copilot/RESEARCH.md`.

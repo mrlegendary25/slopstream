@@ -9,7 +9,7 @@ Slopstream works through a small **adapter** for each agent. This page lists wha
 | Claude Code | supported | push | agent | hook | yes | 2.1.326 | 13/13 (1 n/a) | [Quick start](./quickstart) |
 | Codex | supported | queue → inbox + notify | pop-up | - | no | 0.162.1 | 13/13 (1 n/a) | [Codex](./codex) |
 | Antigravity CLI | experimental | hook → inbox + notify | pop-up | hook | no | not tested yet | 14/14 | [Antigravity CLI](./agents/antigravity) |
-| Cursor | experimental | inbox + notify | pop-up | - | no | not tested yet | 13/13 (1 n/a) | [Cursor](./agents/cursor) |
+| Cursor | experimental | inbox + notify | pop-up | - | no | 2026.11.22 (agent CLI) | 13/13 (1 n/a) | [Cursor](./agents/cursor) |
 | OpenCode | experimental | inbox + notify | pop-up | - | no | 2.4.3 | 13/13 (1 n/a) | [OpenCode](./agents/opencode) |
 | GitHub Copilot (VS Code) | experimental | inbox + notify | pop-up | - | no | not tested yet | 13/13 (1 n/a) | [Copilot in VS Code](./agents/copilot) |
 | Claude Desktop | experimental | inbox + notify | pop-up | - | no | not tested yet | 12/12 (2 n/a) | [Claude Desktop](./agents/claude-desktop) |

@@ -9,3 +9,9 @@
 - **Push into a running chat:** not documented (`vscode://agents/new?prompt=...` only prepares a draft).
 - **Copilot CLI** uses `~/.copilot/mcp-config.json`, the same instruction files and hooks; it is a separate adapter that is not built yet.
 - **Version:** `code --version`; `code --list-extensions --show-versions` lists the Copilot extension. On macOS the `code` command must be installed from VS Code.
+
+## Hands-on test: VS Code 1.148.0 with built-in Copilot Chat, macOS, 2026-12-01
+- **The server starts and works in Agent mode.** From a folder set up by `slopstream init --agent copilot` (trusted in VS Code), Copilot Chat in Agent mode called `link_status` and returned `{"chat":"demo","agent":"copilot","approvalPopups":"native","connectedToRelay":true,...,"peers":[{"user":"peer","online":true}],"problem":null}`.
+- Copilot Chat is built into this VS Code (no separate extension is listed by `code --list-extensions`).
+- **Not tested yet:** inbound through `check_inbox` with the pop-up, outbound `send_message`, the instructions file being followed, Windows and Linux.
+- **One connection per chat.** The VS Code bridge stayed connected after the test, and another agent using the same chat label was then refused as a duplicate. Use one chat per agent, and close VS Code (or stop the server) before using the chat elsewhere.
