@@ -54,7 +54,7 @@ export default {
     fs.writeFileSync(rf, RULE);
     return {
       written: ['.cursor/mcp.json', RULE_FILE],
-      next: ['Open this folder in Cursor. In Settings > MCP, turn the "slopstream" server on, then use Agent chat.', 'Slopstream shows a pop-up for every incoming and outgoing message (on Linux set SLOPSTREAM_GATE_CMD).'],
+      next: ['Open this folder in Cursor. In Settings > MCP, approve and turn the "slopstream" server on, then use Agent chat. (From a terminal: cursor-agent mcp enable slopstream)', 'Slopstream shows a pop-up for every incoming and outgoing message (on Linux set SLOPSTREAM_GATE_CMD).'],
     };
   },
 

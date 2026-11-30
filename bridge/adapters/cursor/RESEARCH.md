@@ -8,3 +8,11 @@
 - **Headless (`cursor-agent`):** the docs we could read describe the `grok` binary. From forum reports: print mode needs `--force`/`--approve-mcps`, and MCP tools are not reliably available in `-p` mode. No provably read-only tool set, so `responder: false`.
 - **Version:** `cursor-agent --version` is assumed (undocumented on the pages read).
 - **Windows and Linux:** hooks run through PowerShell on Windows; the enterprise hooks file is at `C:\ProgramData\Cursor\hooks.json`.
+
+## Hands-on test: Cursor 3.2.11 and its agent CLI 2026.11.22, macOS, 2026-12-01
+- **Partly tested, no model yet** (the agent CLI was not logged in). Run in a folder set up by `slopstream init --agent cursor`:
+- **Config is found.** `cursor-agent mcp list` lists `slopstream` from `.cursor/mcp.json`.
+- **A project server needs a one-time approval.** Before approval it says "slopstream: not loaded (needs approval)". `cursor-agent mcp enable slopstream` approves it (the Cursor app asks in Settings > MCP).
+- **The server runs.** After approval: "slopstream: ready", and `cursor-agent mcp list-tools slopstream` lists `check_inbox`, `link_status` and `send_message`.
+- **Detection:** the Cursor app's `cursor agent` command installs the `cursor-agent` CLI on first use (Cursor's own installer) into `~/.local/bin`.
+- **Not tested:** a real agent turn (inbound through `check_inbox`, outbound with the pop-up), the always-applied rule loading, the Cursor editor itself, Windows and Linux.
