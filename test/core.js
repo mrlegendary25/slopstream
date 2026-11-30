@@ -833,5 +833,40 @@ function world(env = {}, kv2 = newKv()) {
   check('/v1/info reports requireE2E true when set', info.requireE2E === true);
 }
 
+// ---- Phase 2.5: device versions and /v1/stats versions ----
+{
+  const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
+  let t = T0;
+  const kvV = new MemKV();
+  const mk = (n, id, tok, extra = {}) => { kvV.put('account:' + n, { name: n, ghId: id, ghLogin: 'gh-' + n, createdAt: T0 - 86400000 * 40 }); kvV.put('device:' + sha(tok), { id: 'devid-' + n + tok, user: n, label: 'laptop-of-' + n, createdAt: T0 - 86400000 * 40, lastSeenAt: T0 - 5000, ...extra }); };
+  mk('vera', 1, 'sst_v1'); mk('wade', 2, 'sst_w1');
+  const coreV = new RelayCore({ kv: kvV, config: configFromEnv({}), now: () => t });
+  const hi = (u, tok, cv) => { const c = new FakeConn(); coreV.openConn(c, { ip: '1.1.1.1' }); coreV.onMessage(c, JSON.stringify({ t: 'hello', v: 3, user: u, token: tok, ...(cv ? { clientVersion: cv } : {}) })); return c; };
+  const dkey = (tok) => 'device:' + sha(tok);
+  hi('vera', 'sst_v1', '0.6.0');
+  check('hello stores clientVersion on the device', kvV.get(dkey('sst_v1')).clientVersion === '0.6.0');
+  const seen = kvV.get(dkey('sst_v1')).lastSeenAt;
+  t += 60000; hi('vera', 'sst_v1', '0.6.0');
+  check('same version within the hour is not rewritten', kvV.get(dkey('sst_v1')).lastSeenAt === seen);
+  hi('vera', 'sst_v1', '0.7.0');
+  check('a version change is written even within the hour', kvV.get(dkey('sst_v1')).clientVersion === '0.7.0' && kvV.get(dkey('sst_v1')).lastSeenAt === t);
+
+  // windows: wade 0.6.0 (seen now-ish), extra devices for vera and others
+  kvV.put(dkey('sst_w1'), { ...kvV.get(dkey('sst_w1')), clientVersion: '0.6.0', lastSeenAt: t - 86400000 });
+  mk('xena', 3, 'sst_x1', { clientVersion: '0.6.0', lastSeenAt: t - 2 * 86400000 });
+  mk('xena', 3, 'sst_x2', { clientVersion: '0.6.0', lastSeenAt: t - 3 * 86400000 });
+  mk('yuri', 4, 'sst_y1', { clientVersion: '0.5.0', lastSeenAt: t - 20 * 86400000 });
+  mk('zed', 5, 'sst_z1', { clientVersion: '0.4.0', lastSeenAt: t - 60 * 86400000 });
+  mk('quin', 6, 'sst_q1', { lastSeenAt: t - 86400000 });
+  mk('quin', 6, 'sst_q2', { lastSeenAt: t - 20 * 86400000 });
+  const rep = statsReport(kvV, t);
+  const find = (arr, v) => arr.find(x => x.version === v);
+  check('stats versions: counts devices and people per version in 7 and 30 days',
+    find(rep.versions.last7d, '0.6.0')?.devices === 3 && find(rep.versions.last7d, '0.6.0')?.people === 2 && find(rep.versions.last7d, '0.7.0')?.people === 1 && !find(rep.versions.last7d, '0.5.0') && find(rep.versions.last30d, '0.5.0')?.people === 1 && rep.versions.last7d[0].version === '0.7.0', JSON.stringify(rep.versions));
+  check('stats versions: devices with no version are unknown, old devices fall out of the window', rep.versions.unknown7d === 1 && !find(rep.versions.last30d, '0.4.0') && rep.versions.last7d.length === 2, JSON.stringify(rep.versions));
+  const flat = JSON.stringify(rep);
+  check('stats report contains no username, GitHub login, device label or device id', !/vera|wade|xena|yuri|zed|quin|gh-|laptop-of|devid-/.test(flat), flat);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
