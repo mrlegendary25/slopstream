@@ -1,6 +1,6 @@
 # Claude Desktop
 
-**Level: experimental.** Tested by hand on macOS: Claude Desktop starts the server, the server connects to the relay, and the approval pop-up appears. We found that Desktop starts every server twice, which broke the inbox, and added a fix that has not been re-tried in the real app yet. The docs leave other important things open (below).
+**Level: experimental.** Tested by hand on macOS: Claude Desktop starts the server, the server connects to the relay, and the approval pop-up appears. We found that Desktop starts every server twice, which broke the inbox, and added a fix; after it, an incoming message went through the pop-up and Claude read it from the inbox. Sending a reply from Desktop has not been tried. The docs leave other important things open (below).
 
 ## Set up
 ```bash

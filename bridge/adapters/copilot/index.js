@@ -25,7 +25,7 @@ export default {
   homepage: 'https://code.visualstudio.com/docs/copilot/overview',
   manifest: {
     level: 'experimental',
-    testedVersion: null,
+    testedVersion: '1.148.0', // VS Code with built-in Copilot Chat; hands-on, macOS, 2026-12-01 (see RESEARCH.md)
     minVersion: null,
     inbound: ['inbox', 'notify'],
     approval: 'native',   // Copilot asks before MCP tools by default, but "Allow all" or an org policy can switch that off, so our pop-up stays on

@@ -1,6 +1,6 @@
 # GitHub Copilot in VS Code
 
-**Level: experimental.** Tested by hand with VS Code 1.148 on macOS: Copilot Chat in Agent mode started the server and `link_status` showed the chat connected. Receiving and sending in a real conversation, Windows and Linux have not been tried yet.
+**Level: experimental.** Tested by hand with VS Code 1.148 on macOS: Copilot Chat in Agent mode started the server, an incoming message went through the approval pop-up into the inbox and Copilot read it, and a reply sent from Copilot reached the other side. Windows and Linux have not been tried.
 
 ## Set up
 ```bash

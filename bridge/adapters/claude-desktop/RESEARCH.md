@@ -13,6 +13,7 @@
 - **The server starts and connects.** After restarting the app, `link_status` showed `agent: claude-desktop` and the chat, and the bridge reached the relay.
 - **Claude Desktop starts every MCP server twice** (two process pairs under its helper, same command and environment). The relay allows one connection per chat, so one copy connected and received messages while the other was refused as a duplicate. Claude's tool calls went to the refused copy: `link_status` always said "not connected, no peers", and `check_inbox` was always empty even though the relay recorded the message as accepted into the inbox. The approval pop-up did appear (from the connected copy).
 - **Fix:** adapters can declare `multiSpawn: true`. The first copy for a chat leads (owns the relay session, listens on a local socket) and later copies forward their tool calls to it, taking over if it goes away (`bridge/leader.js`, `test/leader.js`).
-- **Not re-tested in the real app yet** after the fix: that needs one more restart of Claude Desktop.
+- **Re-tested after the fix: inbound works.** After restarting the app, Desktop's log said "another copy of this bridge already holds chat ... forwarding to it", a peer message raised the approval dialog (owned by the leader), the relay showed `accepted` then `inbox`, and `check slopstream inbox` in the chat returned the message framed as untrusted.
+- **Outbound from Desktop not tested yet.**
 - **Not tested:** whether Claude follows the safety rules (they only reach it through the MCP instructions), Windows and Linux.
 - **GUI note:** the config's `env` block is the only place settings can come from; the app does not pass your shell's environment.
