@@ -10,3 +10,9 @@
 - **Push into a running session:** none (`agy acp` and `-p --input-format stream-json` start new processes).
 - **Headless:** `agy -p` with `--output-format json`; `--mode plan` is not documented as read-only and there is no allowed-tools flag, so no responder.
 - **Version:** `agy --version`. Install: `curl -fsSL https://antigravity.google/cli/install.sh | bash` (macOS/Linux) or the PowerShell script on Windows. Windows installs to `%LOCALAPPDATA%\agy\bin`; the sandbox is not available on older Windows builds.
+
+## Hands-on attempt: Antigravity CLI 1.5.20, macOS, 2026-12-01
+- **Not tested with a model.** After signing in, every run failed with "Your current account is not eligible for Antigravity. Verify your account to continue." Antigravity needs an eligible (in practice paid) Google account, and the tester did not have one. A tester with access is still needed.
+- **Verified:** `agy` reads our workspace `.agents/hooks.json`. Its log says "loaded 1 named hooks from 1 hooks.json file(s)" in a set-up folder, and 0 elsewhere. So the file name, location and top-level shape are right.
+- **Not verified:** that `.agents/mcp_config.json` is loaded (`agy mcp list` printed "No MCP servers configured" for the workspace file; it may list only global servers, or load workspace servers only when a session starts), the real read-only tool names, `matcher: "*"`, and that the guard asks.
+- **Why not Gemini CLI:** Google ended free use of Gemini CLI on 2026-06-18 (it needs a paid API key now), so there is no Gemini CLI adapter. See https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/.

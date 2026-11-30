@@ -1,6 +1,6 @@
 # Antigravity CLI
 
-Antigravity CLI (`agy`) is Google's terminal agent, the replacement for Gemini CLI. **Level: experimental. Not yet tested with a real install**: the adapter is written from the docs, and the hooks in particular need a hands-on check.
+Antigravity CLI (`agy`) is Google's terminal agent, the replacement for Gemini CLI. **Level: experimental. Not tested with a model.** The adapter is written from the docs. We confirmed that `agy` loads our `.agents/hooks.json`, but Antigravity needs an eligible (in practice paid) Google account, and our test account was rejected, so the MCP server, the guard and the rest have not run for real. If you have access and try it, please tell us what happens.
 
 ## Set up
 ```bash
