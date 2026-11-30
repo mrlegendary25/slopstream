@@ -1,0 +1,41 @@
+name: Adapter request
+description: Ask for (or offer to build) Slopstream support for another agent
+title: "Adapter: <agent name>"
+labels: ["adapter-wanted"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Adapters are small reviewed folders in `bridge/adapters/`. See [Writing an adapter](https://github.com/mrlegendary25/slopstream/blob/main/docs/agents/writing-an-adapter.md). Check what you can from the agent's docs and the installed CLI, and say what you couldn't check.
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: Name, version, and a link to its docs
+    validations:
+      required: true
+  - type: checkboxes
+    id: research
+    attributes:
+      label: Research checklist (tick what you found out, and note the answer below)
+      options:
+        - label: Where MCP servers are configured (per folder or global), and whether project config loads without asking
+        - label: Where rules or instructions files are read
+        - label: Whether MCP tool calls are shown for approval, and whether "always allow" exists
+        - label: Hooks - events, input and output format, whether they can inject context, whether they can force "ask"
+        - label: Any way to push text into a running session
+        - label: A headless mode with a provably read-only tool set
+        - label: How to detect the version
+        - label: Windows and Linux differences
+  - type: textarea
+    id: notes
+    attributes:
+      label: What you found
+      description: Answers to the checklist, with links
+  - type: checkboxes
+    id: offer
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test an adapter with the real agent
+        - label: I'd like to build or own this adapter

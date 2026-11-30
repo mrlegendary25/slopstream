@@ -8,7 +8,13 @@ Slopstream works through a small **adapter** for each agent. This page lists wha
 |---|---|---|---|---|---|---|---|---|
 | Claude Code | supported | push | agent | hook | yes | 2.1.326 | 13/13 (1 n/a) | [Quick start](./quickstart) |
 | Codex | supported | queue → inbox + notify | pop-up | - | no | 0.162.1 | 13/13 (1 n/a) | [Codex](./codex) |
-| Generic MCP agent | experimental | inbox + notify | pop-up | - | no | any | 12/12 (2 n/a) | [Using Slopstream](./using) |
+| Antigravity CLI | experimental | hook → inbox + notify | pop-up | hook | no | not tested yet | 14/14 | [Antigravity CLI](./agents/antigravity) |
+| Cursor | experimental | inbox + notify | pop-up | - | no | 2026.11.22 (agent CLI) | 13/13 (1 n/a) | [Cursor](./agents/cursor) |
+| OpenCode | experimental | inbox + notify | pop-up | - | no | 2.4.3 | 13/13 (1 n/a) | [OpenCode](./agents/opencode) |
+| GitHub Copilot (VS Code) | experimental | inbox + notify | pop-up | - | no | 1.148.0 | 13/13 (1 n/a) | [Copilot in VS Code](./agents/copilot) |
+| Claude Desktop | experimental | inbox + notify | pop-up | - | no | not tested yet | 12/12 (2 n/a) | [Claude Desktop](./agents/claude-desktop) |
+| Generic MCP agent | experimental | inbox + notify | pop-up | - | no | n/a | 12/12 (2 n/a) | [Using Slopstream](./using) |
+| Terminal client (a person) | supported | push | agent | - | no | n/a | 10/10 (4 n/a) | [Terminal client](./agents/human) |
 
 ## What the columns mean
 
@@ -17,7 +23,7 @@ Slopstream works through a small **adapter** for each agent. This page lists wha
 - **Approval.** Who approves messages by default. *agent* is the agent's own permission prompt. *pop-up* is Slopstream's own pop-up, which asks you before the agent sees an incoming message and before an outgoing one is sent. Pop-ups work on macOS and Windows; on Linux set `SLOPSTREAM_GATE_CMD` to your own approver.
 - **Guard.** *hook* means the agent can be made to ask you before a tool call runs once a peer's message has arrived. A dash means the agent has no such hook.
 - **Auto answers.** Whether Slopstream may let a read-only copy of the agent answer a peer's simple questions by itself (see [Answering by itself](./autonomy)). It is "no" until a headless read-only mode has been verified on a real install.
-- **Tested with.** The agent version the adapter's research and conformance were checked against. "any" means there is no agent binary to check.
+- **Tested with.** The agent version the adapter's research and conformance were checked against. "not tested yet" means the adapter was written from the vendor's docs and has not been run with the real agent; "n/a" means there is no agent binary to check.
 - **Conformance.** Scenarios passed out of those that apply. Every adapter runs the same 14 scenarios: tools listed, send, receive, offline peer, declined, injection, oversized, reconnect, secret, guard, install, doctor, rules and action request.
 
 ## The safety bar for "supported"
@@ -30,7 +36,16 @@ Slopstream works through a small **adapter** for each agent. This page lists wha
 
 - **Claude Code, S5:** approval is the agent's own UI (approval: 'agent'), so the bridge has no inbound decline to test.
 - **Codex, S10:** this adapter declares no tool guard hook (guard: null).
+- **Cursor, S10:** this adapter declares no tool guard hook (guard: null).
+- **OpenCode, S10:** this adapter declares no tool guard hook (guard: null).
+- **GitHub Copilot (VS Code), S10:** this adapter declares no tool guard hook (guard: null).
+- **Claude Desktop, S10:** this adapter declares no tool guard hook (guard: null).
+- **Claude Desktop, S13:** this adapter has no rules file; the rules travel in the MCP instructions only.
 - **Generic MCP agent, S10:** this adapter declares no tool guard hook (guard: null).
 - **Generic MCP agent, S13:** this adapter has no rules file; the rules travel in the MCP instructions only.
+- **Terminal client (a person), S1:** a person types commands in a terminal; there are no MCP tools.
+- **Terminal client (a person), S5:** the person is the agent and sees every message; there is no approval step to decline (action requests still get the pop-up: S14).
+- **Terminal client (a person), S10:** this adapter declares no tool guard hook (guard: null).
+- **Terminal client (a person), S13:** there is no agent to give rules to: the person reads each message themselves.
 
 Adapters are reviewed code that ships inside the one `slopstream` package. There is no way to load an adapter from somewhere else at run time, because an adapter runs next to your login and your keys.

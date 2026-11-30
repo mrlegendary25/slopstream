@@ -26,6 +26,8 @@ import { VERSION } from './version.js';
 import { AGENT_KINDS } from './crypto/envelope.js';
 import { requireAdapter } from './adapters/index.js';
 import { createSession, RULES } from './session.js';
+import { serveLeader, connectLeader } from './leader.js';
+import { defaultHome } from './config.js';
 
 const cfg = loadConfig();
 const CHAT = process.env.SLOPSTREAM_CHAT || path.basename(process.cwd());
@@ -49,11 +51,36 @@ const mcp = new Server(
   },
 );
 
-const session = createSession({
-  cfg, chat: CHAT, agentId: AGENT, gateMode: GATE_MODE, adapter,
-  channelNotice: PUSH ? (content, meta) => mcp.notification({ method: 'notifications/claude/channel', params: { content, meta } }) : null,
-  hasInboxTool: !PUSH,
-});
+let session = null;
+const startSession = () => {
+  session = createSession({
+    cfg, chat: CHAT, agentId: AGENT, gateMode: GATE_MODE, adapter,
+    channelNotice: PUSH ? (content, meta) => mcp.notification({ method: 'notifications/claude/channel', params: { content, meta } }) : null,
+    hasInboxTool: !PUSH,
+  });
+  session.start();
+  return session;
+};
+// What each tool does, in whichever process owns the relay session.
+const runTool = async (name, args) => {
+  if (name === 'link_status') return { text: JSON.stringify(session.status(), null, 2), isError: false };
+  if (name === 'check_inbox' && !PUSH) return session.takeInbox();
+  if (name === 'send_message') return await session.send(args);
+  throw new Error(`unknown tool: ${name}`);
+};
+// An app that starts several copies of this server (Claude Desktop) gets one bridge per chat: the first copy leads, the others forward their calls to it.
+let leaderClient = null, leaderHandle = null;
+async function leadOrFollow() {
+  const home = defaultHome();
+  for (let i = 0; i < 6; i++) {
+    const c = await connectLeader({ home, chat: CHAT });
+    if (c) { leaderClient = c; err(`another copy of this bridge already holds chat "${CHAT}"; forwarding to it`); c.onClose(() => { leaderClient = null; leadOrFollow().catch((e) => err('could not take over', e.message)); }); return; }
+    const h = await serveLeader({ home, chat: CHAT, handle: runTool });
+    if (h) { leaderHandle = h; startSession(); const bye = () => { h.close(); process.exit(0); }; process.once('SIGTERM', bye); process.once('SIGINT', bye); process.stdin.once('end', bye); return; }
+    await new Promise((r) => setTimeout(r, 150 * (i + 1))); // two copies raced: the other is about to be the leader
+  }
+  startSession(); // could not coordinate: behave like any other bridge
+}
 
 mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
@@ -94,11 +121,16 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
 mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: args = {} } = req.params;
   const wrap = (r) => ({ content: [{ type: 'text', text: r.text }], isError: r.isError });
-  if (name === 'link_status') return wrap({ text: JSON.stringify(session.status(), null, 2), isError: false });
-  if (name === 'check_inbox' && !PUSH) return wrap(session.takeInbox());
-  if (name === 'send_message') return wrap(await session.send(args));
-  throw new Error(`unknown tool: ${name}`);
+  if (!['link_status', 'check_inbox', 'send_message'].includes(name) || (name === 'check_inbox' && PUSH)) throw new Error(`unknown tool: ${name}`);
+  // Through the leader, or here. If the leader just went away (or this copy is still taking over), wait a moment for the takeover and try again.
+  let r;
+  for (let attempt = 0; attempt < 9; attempt++) {
+    r = leaderClient ? await leaderClient.call(name, args) : session ? await runTool(name, args) : { text: 'The slopstream bridge is still starting. Try again in a moment.', isError: true, gone: true };
+    if (!r.gone) break;
+    await new Promise((res) => setTimeout(res, 700));
+  }
+  return wrap(r);
 });
 
 await mcp.connect(new StdioServerTransport());
-session.start();
+if (adapter.multiSpawn) await leadOrFollow(); else startSession();

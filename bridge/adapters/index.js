@@ -3,8 +3,14 @@
 import generic from './generic/index.js';
 import claude from './claude/index.js';
 import codex from './codex/index.js';
+import human from './human/index.js';
+import antigravity from './antigravity/index.js';
+import cursor from './cursor/index.js';
+import opencode from './opencode/index.js';
+import copilot from './copilot/index.js';
+import claudeDesktop from './claude-desktop/index.js';
 
-export const ADAPTERS = { claude, codex, generic };
+export const ADAPTERS = { claude, codex, antigravity, cursor, opencode, copilot, 'claude-desktop': claudeDesktop, generic, human };
 
 export const listAdapters = () => Object.values(ADAPTERS);
 export const adapterIds = () => Object.keys(ADAPTERS);

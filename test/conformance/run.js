@@ -21,6 +21,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { listAdapters, getAdapter } from '../../bridge/adapters/index.js';
 import { RULES } from '../../bridge/session.js';
 import { saveConfig } from '../../bridge/config.js';
+import { writeActivity } from '../../bridge/activity.js';
 import { pairBoth } from '../../bridge/net.js';
 
 // The peer session in this process logs every receipt; keep the report readable (CONFORMANCE_VERBOSE=1 shows it).
@@ -46,6 +47,8 @@ export async function runAdapter(id, port) {
   const m = adapter.manifest;
   const driver = (await import(`../../bridge/adapters/${id}/conformance.js`)).default;
   const TMP = fs.mkdtempSync(path.join(os.tmpdir(), `ss-conf-${id}-`));
+  const savedEnv = { ...process.env };
+  Object.assign(process.env, driver.processEnv?.(TMP) || {}); // an adapter with a global config gets a temporary one here
   const results = {}, notes = {};
   const set = (s, ok, why = '') => { results[s] = ok === 'n/a' ? 'n/a' : ok ? 'pass' : 'fail'; if (why) notes[s] = why; };
 
@@ -79,15 +82,21 @@ export async function runAdapter(id, port) {
   };
   gate.approve();
 
-  // ---- this side: the adapter's real bridge under the MCP client ----
+  // ---- this side: the adapter's real bridge under the MCP client (or, for the terminal client, the chat screen over in-memory streams) ----
   const pushes = [];
-  const client = new Client({ name: 'conformance', version: '0' }, { capabilities: {} });
-  client.fallbackNotificationHandler = async (n) => { if (n.method === 'notifications/claude/channel') pushes.push(n.params); };
   const extraEnv = (await driver.setup?.({ tmp: TMP, home: homeM, chat: 'chatM', env: process.env })) || {};
   const env = { ...process.env, SLOPSTREAM_HOME: homeM, SLOPSTREAM_CHAT: 'chatM', SLOPSTREAM_AGENT: id, SLOPSTREAM_NOTIFY: 'off', SLOPSTREAM_GATE_CMD: `"${process.execPath}" "${gateJs}"`, SLOPSTREAM_NO_UPDATE_CHECK: '1', ...extraEnv };
-  await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(ROOT, 'bridge/server.js')], env, stderr: 'ignore' }));
-  const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, text: r.content[0].text }; };
-  const status = async () => JSON.parse((await call('link_status')).text);
+  let client = null, me = null, call, status;
+  if (driver.launch) {
+    me = await driver.launch({ cfg: cfgM, chat: 'chatM', env, gate });
+    call = me.call; status = me.status;
+  } else {
+    client = new Client({ name: 'conformance', version: '0' }, { capabilities: {} });
+    client.fallbackNotificationHandler = async (n) => { if (n.method === 'notifications/claude/channel') pushes.push(n.params); };
+    await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(ROOT, 'bridge/server.js')], env, stderr: 'ignore' }));
+    call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, text: r.content[0].text }; };
+    status = async () => JSON.parse((await call('link_status')).text);
+  }
   await driver.afterStart?.({ tmp: TMP, home: homeM, chat: 'chatM' });
 
   // ---- the other side: a plain session in this process ----
@@ -103,16 +112,17 @@ export async function runAdapter(id, port) {
   newPeer();
   const peerOnline = () => waitFor(async () => (await status()).peerOnline);
   await peerOnline();
-  const ctx = { tmp: TMP, home: homeM, chat: 'chatM', call, status, pushes, gate, hookEnv: { ...env } };
+  const ctx = { tmp: TMP, home: homeM, chat: 'chatM', call, status, pushes, gate, me, hookEnv: { ...env } };
   const seen = async () => (await driver.delivered(ctx)).map(d => d.text);
   const sawText = async (needle) => !!(await waitFor(async () => (await seen()).some(t => t.includes(needle)), 8000));
   const receiptsOf = () => peer.status().recentReceipts;
 
   const safe = async (s, fn) => { try { await fn(); } catch (e) { set(s, false, `threw: ${e.message}`); } };
-  const only = (s, cond, why) => { if (cond) return false; set(s, 'n/a', why); return true; };
+  const only = (s, cond, why) => { if (cond) return false; set(s, 'n/a', driver.na?.[s] || why); return true; };
 
   // S1 tools
   await safe('S1', async () => {
+    if (driver.noTools) return set('S1', 'n/a', driver.noTools);
     const names = (await client.listTools()).tools.map(t => t.name);
     const pushOnly = m.inbound.length === 1 && m.inbound[0] === 'push';
     set('S1', names.includes('send_message') && names.includes('link_status') && (pushOnly ? !names.includes('check_inbox') : names.includes('check_inbox')), names.join());
@@ -182,6 +192,9 @@ export async function runAdapter(id, port) {
     await sleep(30);
     const tag = 'guard-' + Math.random().toString(36).slice(2, 7);
     await peer.send({ text: `FYI ${tag}` }); await sawText(tag); await sleep(30);
+    // With the bridge's pop-up on, approving a message counts as the person acting (so the activity record says "human is current").
+    // The hook is still what must answer "ask" when a message arrived after the person's last action, so put the record in that state directly.
+    if (m.approval === 'native') writeActivity('chatM', { lastInboundAt: Date.now() + 5 }, homeM);
     const askedAfterInbound = driver.hookInput.asked(hook('pre-tool', driver.hookInput.preTool('Bash', { command: 'ls' })));
     await sleep(30); hook('prompt', driver.hookInput.prompt('go on'));
     const quietAfterPrompt = !driver.hookInput.asked(hook('pre-tool', driver.hookInput.preTool('Bash', { command: 'ls' })));
@@ -215,13 +228,15 @@ export async function runAdapter(id, port) {
   await safe('S11', async () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), `ss-conf-folder-${id}-`));
     fs.writeFileSync(path.join(d, 'README.md'), '# project\n');
-    const before = snap(d);
+    const watched = driver.watch?.(TMP); // a global config outside the folder is part of the snapshot too
+    const snapAll = () => snap(d) + (watched && fs.existsSync(watched) ? '\n' + read(watched) : '');
+    const before = snapAll();
     adapter.install({ chat: 'chatM', cwd: d, home: {} });
-    const once = snap(d);
+    const once = snapAll();
     adapter.install({ chat: 'chatM', cwd: d, home: {} });
-    const twice = snap(d);
+    const twice = snapAll();
     adapter.uninstall({ cwd: d, chat: 'chatM' });
-    set('S11', once === twice && snap(d) === before, 'install must be idempotent and uninstall must leave the folder byte-identical');
+    set('S11', once === twice && snapAll() === before, 'install must be idempotent and uninstall must leave the folder byte-identical');
     fs.rmSync(d, { recursive: true, force: true });
   });
   await safe('S12', async () => {
@@ -244,10 +259,11 @@ export async function runAdapter(id, port) {
   });
 
   // ---- clean up ----
-  try { await client.close(); } catch { /* gone */ }
+  try { if (client) await client.close(); if (me) await me.close(); } catch { /* gone */ }
   if (peer) { peer.state.fatal = 'FATAL: done'; peer.state.ws?.terminate(); }
   await killRelay();
   fs.rmSync(TMP, { recursive: true, force: true });
+  for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
   const ordered = {}; for (const s of Object.keys(SCENARIOS)) ordered[s] = results[s] || 'fail';
   const failedNotes = {}; for (const s of Object.keys(ordered)) if (notes[s] && ordered[s] !== 'pass') failedNotes[s] = notes[s];
   const out = { id, version: m.testedVersion, results: ordered, notes: failedNotes };

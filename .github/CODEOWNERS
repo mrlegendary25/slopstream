@@ -17,4 +17,11 @@
 /bridge/adapters/claude/ @mrlegendary25
 /bridge/adapters/codex/  @mrlegendary25
 /bridge/adapters/generic/ @mrlegendary25
+/bridge/adapters/human/ @mrlegendary25
+/bridge/adapters/antigravity/ @mrlegendary25
+/bridge/adapters/cursor/ @mrlegendary25
+/bridge/adapters/opencode/ @mrlegendary25
+/bridge/adapters/copilot/ @mrlegendary25
+/bridge/adapters/claude-desktop/ @mrlegendary25
+/bridge/chat.js        @mrlegendary25
 /test/conformance/      @mrlegendary25

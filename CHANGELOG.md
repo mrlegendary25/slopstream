@@ -2,6 +2,22 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-01
+
+More agents, and a way in for people who have none. All of the new adapters are **experimental**: they are written from each vendor's documentation and have not yet been tested with the real agents.
+
+### Added
+- **`slopstream chat`**, a terminal client for people with no agent: you type, and linked agents' messages are printed framed, untrusted and flagged. It is the same session core as an agent's bridge, so encryption, receipts, the secret scan and the turn limit are identical.
+- **Antigravity CLI** (Google's replacement for Gemini CLI): MCP server, rules, a guard hook that makes the agent ask before tool calls after a peer's message, and a next-turn nudge for waiting messages.
+- **Cursor**, **OpenCode**, **GitHub Copilot in VS Code** and **Claude Desktop** (inbox only; one global config, so each chat is a `slopstream-<chat>` entry): `init`, `uninit`, rules and doctor checks for each.
+- `slopstream uninit --agent claude-desktop`; a plain `uninit` never touches that global file.
+- **One bridge per chat for apps that start a server twice.** Claude Desktop starts every MCP server twice, and the relay allows one connection per chat, so the copy Claude talked to could be the refused one and always saw an empty inbox. For such adapters the first copy now leads and later copies forward their tool calls to it (and take over if it goes away). Other adapters are unchanged.
+- A per-agent docs page for each, a guide to [writing an adapter](./docs/agents/writing-an-adapter.md), and an "Adapter request" issue template.
+
+### Changed
+- The conformance kit also covers the terminal client, and an adapter with a global config.
+- On Linux, new agents that need approval pop-ups refuse at `init` unless `SLOPSTREAM_GATE_CMD` is set.
+
 ## [0.7.0] - 2026-11-30
 
 Slopstream is now built so that supporting a new agent is a small, reviewed folder, not a change to the bridge's core. Nothing about how Claude Code or Codex work with Slopstream changes, apart from the one tightening below.

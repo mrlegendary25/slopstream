@@ -11,7 +11,7 @@ export function detectAgents({ cwd = process.cwd(), run = defaultRun, env = proc
   for (const a of listAdapters()) {
     const d = a.detect({ run, env, cwd });
     installed[a.id] = d.version;
-    if (d.folderHint && a.id !== 'generic') hinted.push(a.id);
+    if (d.folderHint && a.id !== 'generic' && !a.builtin) hinted.push(a.id);
   }
   return { installed, hint: hinted.length === 1 ? hinted[0] : null };
 }
@@ -22,7 +22,7 @@ const nameOf = (id) => getAdapter(id)?.name || id;
 export async function chooseAgent({ flag, detected, isTTY = false, ask = async () => '' }) {
   const warnings = [];
   const { installed, hint } = detected;
-  const have = listAdapters().map(a => a.id).filter(id => id !== 'generic' && installed[id]);
+  const have = listAdapters().map(a => a.id).filter(id => id !== 'generic' && !getAdapter(id).builtin && installed[id]);
   let agent, why;
   if (flag) { agent = String(flag).toLowerCase(); why = 'from --agent'; }
   else if (have.length === 1) { agent = have[0]; why = 'the only agent installed'; }
@@ -56,7 +56,7 @@ export const guardText = (m) => (m.guard === 'hook' ? 'hook' : '-');
 // One row per adapter: what this machine has, and what the adapter declares.
 export function agentRows({ detected = detectAgents() } = {}) {
   return listAdapters().map((a) => ({
-    id: a.id, name: a.name, installed: detected.installed[a.id]?.text || null, level: a.manifest.level,
+    id: a.id, name: a.name, installed: a.builtin ? 'built in' : detected.installed[a.id]?.text || null, level: a.manifest.level,
     inbound: inboundText(a.manifest), approval: approvalText(a.manifest), guard: guardText(a.manifest), autoAnswers: !!a.manifest.responder,
     testedVersion: a.manifest.testedVersion,
   }));

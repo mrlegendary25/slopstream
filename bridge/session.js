@@ -220,10 +220,11 @@ async function send(args = {}) {
     }
     if (!state.connected || !state.linkId) return text('Not sent: lost the connection to the relay while waiting for approval.', true);
 
-    if (verdict.via !== 'off') writeActivity(CHAT, { lastHumanAt: Date.now() }); // a person approved it in a pop-up
+    const byPerson = verdict.via !== 'off' || !!adapter?.humanTyped; // a pop-up approved it, or a person typed it themselves (the terminal client)
+    if (byPerson) writeActivity(CHAT, { lastHumanAt: Date.now() });
     const id = crypto.randomUUID();
     const contextId = args.thread_id ? String(args.thread_id) : id;
-    const meta = { hop: nextHop({ inboundHop: th?.inHop || 0, inboundAt: th?.inAt || 0, lastHumanAt: readActivity(CHAT).lastHumanAt || 0 }), label: verdict.via === 'off' ? 'agent' : 'human-approved' };
+    const meta = { hop: nextHop({ inboundHop: th?.inHop || 0, inboundAt: th?.inAt || 0, lastHumanAt: readActivity(CHAT).lastHumanAt || 0 }), label: byPerson ? 'human-approved' : 'agent' };
     if (body.length > MAX_TEXT) return text(`Not sent: the message is too long (max ${MAX_TEXT} characters).`, true);
     const sent = await transmit(target, { id, contextId, body, meta, kind, ext });
     if (sent.refuse) return text(`Not sent: ${sent.refuse}`, true);
@@ -363,6 +364,7 @@ let respCache = { at: 0, agent: null };
 function responderAgent() {
   if (Date.now() - respCache.at < 5 * 60 * 1000) return respCache.agent;
   let agent = null;
+  if (adapter?.noResponder) return null; // the terminal client has no agent: a person answers
   try { agent = responderAvailable({ prefer: adapter && adapter.manifest.responder ? adapter.id : 'claude' }); } catch { agent = null; }
   respCache = { at: Date.now(), agent };
   return agent;
@@ -680,5 +682,8 @@ function start() {
   }
 }
 
-return { start, send, status, takeInbox, tellHuman, state, peerKeys, log: logLine, err, ident, sendReceipt };
+// Stops reconnecting and drops the connection (the terminal client and tests use this).
+function stop() { state.fatal = 'FATAL: stopped'; try { state.ws?.terminate(); } catch { /* closing */ } }
+
+return { start, stop, send, status, takeInbox, tellHuman, state, peerKeys, log: logLine, err, ident, sendReceipt };
 }

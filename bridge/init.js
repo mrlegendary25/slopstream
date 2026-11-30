@@ -29,7 +29,8 @@ export function runInit({ chat, agent = 'claude', cwd = process.cwd(), env = pro
 }
 
 export function runUninit({ agent, cwd = process.cwd() }) {
-  const ids = agent ? [String(agent).toLowerCase()] : adapterIds();
+  // A plain `uninit` cleans this folder. An adapter with one global config (Claude Desktop) is only touched when asked for by name.
+  const ids = agent ? [String(agent).toLowerCase()] : adapterIds().filter((id) => requireAdapter(id).manifest.scope !== 'global');
   const removed = [];
   for (const id of ids) for (const f of requireAdapter(id).uninstall({ cwd }).removed) removed.push(f);
   return { removed: [...new Set(removed)] };
