@@ -11,3 +11,10 @@
 /package-lock.json      @mrlegendary25
 /THREAT_MODEL.md        @mrlegendary25
 /SECURITY.md            @mrlegendary25
+
+# One line per adapter folder: the owner reviews changes to that agent's support. Contributors are added here when they own one.
+/bridge/adapters/        @mrlegendary25
+/bridge/adapters/claude/ @mrlegendary25
+/bridge/adapters/codex/  @mrlegendary25
+/bridge/adapters/generic/ @mrlegendary25
+/test/conformance/      @mrlegendary25

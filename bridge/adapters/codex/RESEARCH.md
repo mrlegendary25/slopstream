@@ -1,6 +1,6 @@
 # Codex: research notes
 
-- **Checked:** NOT installed on the machine this adapter was refactored on (2026-11-30). Everything below is from the phase 1b/2 work and the project docs, not from a live check. The nightly vendor check (phase 3C) is where this gets verified against the real CLI.
+- **Checked:** Codex 0.162.1 (the push path through `codex queue` and the SessionStart hook, recorded in docs/codex.md). Codex is NOT installed on the machine this adapter was refactored on (2026-11-30), so nothing here was re-checked live today, and the `codex exec` flags were never verified. The nightly vendor check (phase 3C) is where this gets re-verified against the real CLI.
 - **MCP config:** `.codex/config.toml` (`[mcp_servers.slopstream]`). Codex loads project config only for trusted projects.
 - **Rules file:** `AGENTS.md`.
 - **Push into a running session:** `codex queue --thread <id> --message <text>`. The thread id comes from a `SessionStart` hook (`slopstream codex-hook`).

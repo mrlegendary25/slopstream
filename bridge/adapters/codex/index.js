@@ -64,7 +64,7 @@ export default {
   homepage: 'https://github.com/openai/codex',
   manifest: {
     level: 'supported',
-    testedVersion: null, // not installed on the machine this was written on; the nightly vendor check (3C) is where it gets verified
+    testedVersion: '0.162.1', // the push path and the SessionStart hook were verified with this version (docs/codex.md); the nightly vendor check (3C) keeps it honest
     minVersion: null,
     inbound: ['queue', 'inbox', 'notify'],
     approval: 'native',

@@ -30,6 +30,7 @@ export default defineConfig({
       {
         text: 'Agents and platforms',
         items: [
+          { text: 'Supported agents', link: '/agents' },
           { text: 'Codex', link: '/codex' },
           { text: 'Windows and Linux', link: '/windows' },
         ],

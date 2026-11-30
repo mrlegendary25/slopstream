@@ -47,6 +47,10 @@ check('registry: getAdapter is exact (no prototype names)', getAdapter('claude')
 const bad = spawnSync('node', [path.join(ROOT, 'bridge/server.js')], { env: { ...process.env, SLOPSTREAM_AGENT: 'nope', SLOPSTREAM_HOME: path.join(ROOT, 'no-such-home') }, encoding: 'utf8', timeout: 15000 });
 check('unknown agent id is a clear fatal error that lists the valid ids', bad.status === 1 && /unknown agent "nope"/.test(bad.stderr) && /claude, codex, generic/.test(bad.stderr), bad.stderr);
 
+check('docs/agents.md is up to date with the manifests and conformance results (run: node scripts/agents-matrix.js)', spawnSync('node', [path.join(ROOT, 'scripts/agents-matrix.js'), '--check'], { encoding: 'utf8' }).status === 0);
+check('every adapter folder has a CODEOWNERS line', listAdapters().every(a => fs.readFileSync(path.join(ROOT, '.github/CODEOWNERS'), 'utf8').includes(`/bridge/adapters/${a.id}/`)));
+check('the template folder exists and is not registered', fs.existsSync(path.join(DIR, '_template/index.js')) && !Object.keys(ADAPTERS).some(k => k.startsWith('_')));
+
 // ---- the CLI through the registry ----
 const CLI = path.join(ROOT, 'bridge/cli.js');
 const cliEnv = { ...process.env, SLOPSTREAM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'ss-adh-')), SLOPSTREAM_ALLOW_NONINTERACTIVE: '1', SLOPSTREAM_NO_UPDATE_CHECK: '1' };
