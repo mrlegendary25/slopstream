@@ -131,6 +131,38 @@ function versionCounts(kv, now) {
   return { ...res, unknown7d };
 }
 
+// Operator account list: one row per person. Shared by GET /v1/admin/accounts and `admin.js accounts` so the logic exists once.
+// Built in one pass over device:, links, account: and users. Never carries device labels or ids, token hashes, chat labels, link ids, ghId or message content.
+export function accountsReport(kv, now = Date.now(), limit = 500) {
+  const lim = Math.min(Math.max(Math.floor(Number(limit)) || 500, 1), 2000);
+  const devs = new Map(); // user -> { n, seen, version }
+  for (const [, d] of kv.list('device:')) {
+    const e = devs.get(d.user) || { n: 0, seen: 0, version: null };
+    e.n++;
+    if ((d.lastSeenAt || 0) >= e.seen) { e.seen = d.lastSeenAt || 0; e.version = d.clientVersion || null; }
+    devs.set(d.user, e);
+  }
+  const linkCount = new Map();
+  for (const l of kv.get('links') || []) for (const u of new Set(l.members.map(m => m.user))) linkCount.set(u, (linkCount.get(u) || 0) + 1);
+  const suspended = new Set(kv.list('suspended:').map(([k]) => k.slice('suspended:'.length)));
+  const rows = [];
+  const seenNames = new Set();
+  for (const [, a] of kv.list('account:')) {
+    seenNames.add(a.name);
+    const d = devs.get(a.name);
+    const last = Math.max(a.lastActiveAt || 0, d ? d.seen : 0) || null;
+    rows.push({ user: a.name, github: a.ghLogin || null, kind: 'github', createdAt: a.createdAt || null, lastSeenAt: last, devices: d ? d.n : 0, links: linkCount.get(a.name) || 0, firstMessageAt: a.firstMsgAt || null, version: d ? d.version : null, suspended: suspended.has(a.name) });
+  }
+  for (const name of Object.keys(kv.get('users') || {})) {
+    if (seenNames.has(name)) continue;
+    rows.push({ user: name, github: null, kind: 'token', createdAt: null, lastSeenAt: null, devices: 0, links: linkCount.get(name) || 0, firstMessageAt: null, version: null, suspended: suspended.has(name) });
+  }
+  rows.sort((x, y) => (y.lastSeenAt || -1) - (x.lastSeenAt || -1));
+  const within = (r, days) => r.lastSeenAt !== null && r.lastSeenAt >= now - days * 86400000;
+  const summary = { total: rows.length, active7d: rows.filter(r => within(r, 7)).length, active30d: rows.filter(r => within(r, 30)).length, suspended: rows.filter(r => r.suspended).length };
+  return { summary, accounts: rows.slice(0, lim) };
+}
+
 export class RelayCore {
   constructor({ kv, config, fetchImpl = globalThis.fetch, now = () => Date.now() }) {
     this.kv = kv;
@@ -528,6 +560,10 @@ export class RelayCore {
     if (method === 'GET' && path === '/v1/admin/reports') {
       const reports = this.kv.list('report:').map(([, r]) => r).sort((x, y) => y.at - x.at).slice(0, 200);
       return json(200, { reports });
+    }
+    if (method === 'GET' && path === '/v1/admin/accounts') {
+      const lim = new URLSearchParams(req.query || '').get('limit');
+      return json(200, accountsReport(this.kv, now, lim === null ? 500 : lim));
     }
     if (method === 'POST' && (path === '/v1/admin/suspend' || path === '/v1/admin/unsuspend')) {
       let body = {}; try { body = JSON.parse(req.body || '{}'); } catch { return json(400, { status: 'error', code: 'bad_json' }); }

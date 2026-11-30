@@ -868,5 +868,39 @@ function world(env = {}, kv2 = newKv()) {
   check('stats report contains no username, GitHub login, device label or device id', !/vera|wade|xena|yuri|zed|quin|gh-|laptop-of|devid-/.test(flat), flat);
 }
 
+// ---- Phase 2.5: /v1/admin/accounts ----
+{
+  const T0 = Date.UTC(2026, 10, 30, 12, 0, 0), D = 86400000;
+  const kvQ = new MemKV({ users: { legacy_lou: sha('ll') } });
+  const mkA = (n, id, extra = {}) => kvQ.put('account:' + n, { name: n, ghId: id, ghLogin: 'login-' + n, createdAt: T0 - 40 * D, lastActiveAt: T0 - 40 * D, ...extra });
+  const mkD = (n, tag, extra = {}) => kvQ.put('device:' + sha('tokenfor' + tag), { id: 'DEVID-' + tag, user: n, label: 'LABEL-' + tag, createdAt: T0 - 40 * D, lastSeenAt: T0 - 40 * D, ...extra });
+  mkA('amy', 111111, { lastActiveAt: T0 - 3 * D, firstMsgAt: T0 - 30 * D });
+  mkD('amy', 'a1', { lastSeenAt: T0 - 2 * 3600000, clientVersion: '0.6.0' });
+  mkD('amy', 'a2', { lastSeenAt: T0 - 10 * D, clientVersion: '0.5.0' });
+  mkA('ben', 222222, { lastActiveAt: T0 - 15 * D });
+  mkD('ben', 'b1', { lastSeenAt: T0 - 3 * D, clientVersion: '0.5.0' });
+  mkA('cat', 333333, { lastActiveAt: T0 - 60 * D });
+  kvQ.put('suspended:cat', { at: T0 });
+  kvQ.put('links', [
+    { id: 'LINKID-SECRET-1', members: [{ user: 'amy', chat: 'CHATLABEL-1' }, { user: 'ben', chat: 'CHATLABEL-2' }], createdAt: 1 },
+    { id: 'LINKID-SECRET-2', members: [{ user: 'amy', chat: 'CHATLABEL-3' }, { user: 'legacy_lou', chat: 'CHATLABEL-4' }], createdAt: 1 },
+  ]);
+  const coreQ = new RelayCore({ kv: kvQ, config: configFromEnv({ ADMIN_TOKEN: 'adm' }), now: () => T0 });
+  const coreQoff = new RelayCore({ kv: new MemKV(), config: configFromEnv({}), now: () => T0 });
+  const get = (c, path, query = '', headers = { authorization: 'Bearer adm' }) => c.handleHttp({ method: 'GET', path, query, headers, body: '', ip: '8.8.8.8' });
+  check('accounts: 404 when ADMIN_TOKEN is unset, 401 with a wrong token', (await get(coreQoff, '/v1/admin/accounts')).status === 404 && (await get(coreQ, '/v1/admin/accounts', '', { authorization: 'Bearer no' })).status === 401);
+  const r = await get(coreQ, '/v1/admin/accounts');
+  const body = JSON.parse(r.body);
+  const amy = body.accounts.find(a => a.user === 'amy'), ben = body.accounts.find(a => a.user === 'ben');
+  check('accounts: rows have the right counts, version and lastSeenAt',
+    r.status === 200 && amy.devices === 2 && amy.links === 2 && amy.version === '0.6.0' && amy.lastSeenAt === T0 - 2 * 3600000 && amy.github === 'login-amy' && amy.firstMessageAt === T0 - 30 * D && ben.firstMessageAt === null && ben.lastSeenAt === T0 - 3 * D && ben.links === 1, r.body);
+  check('accounts: sorted by last seen, limit applies, summary counts',
+    body.accounts.map(a => a.user).join() === 'amy,ben,cat,legacy_lou' && body.summary.total === 4 && body.summary.active7d === 2 && body.summary.active30d === 2 && body.summary.suspended === 1 &&
+    JSON.parse((await get(coreQ, '/v1/admin/accounts', 'limit=1')).body).accounts.length === 1 && body.accounts.find(a => a.user === 'cat').suspended === true, r.body);
+  const lou = body.accounts.find(a => a.user === 'legacy_lou');
+  check('accounts: legacy token users listed with kind token', lou.kind === 'token' && lou.github === null && lou.createdAt === null && lou.version === null && lou.links === 1 && lou.lastSeenAt === null);
+  check('accounts: output never contains device labels, device ids, token hashes, chat labels or ghId', !/LABEL|DEVID|CHATLABEL|LINKID|111111|222222|333333|tokenfor/.test(r.body) && !new RegExp(sha('tokenfor' + 'a1')).test(r.body) && !new RegExp(sha('ll')).test(r.body), r.body);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
