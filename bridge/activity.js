@@ -2,20 +2,21 @@
 //   lastPromptAt   the person typed in the chat (written by the prompt hook)
 //   lastHumanAt    the latest of: a prompt, an approval in a pop-up
 //   lastInboundAt  the bridge received a message from a peer
+//   inboxWaiting   how many approved messages wait in the inbox (the prompt hook nudges the agent when it is above 0, for agents that have a hook but no push)
 // Several processes write it (the bridge, the hooks), so every write reads, merges and renames. A damaged or missing file means "no information".
 import fs from 'node:fs';
 import path from 'node:path';
 import { activityFile, defaultHome } from './config.js';
 
 const SAFE_NAME = /^[a-zA-Z0-9._-]{1,40}$/;
-const FIELDS = ['lastPromptAt', 'lastHumanAt', 'lastInboundAt'];
+const FIELDS = ['lastPromptAt', 'lastHumanAt', 'lastInboundAt', 'inboxWaiting'];
 
 export function readActivity(chat, home = defaultHome()) {
   const out = {};
   if (!SAFE_NAME.test(String(chat || ''))) return out;
   let raw; try { raw = JSON.parse(fs.readFileSync(activityFile(chat, home), 'utf8')); } catch { return out; }
   if (!raw || typeof raw !== 'object') return out;
-  for (const f of FIELDS) if (Number.isFinite(raw[f]) && raw[f] > 0) out[f] = raw[f];
+  for (const f of FIELDS) if (Number.isFinite(raw[f]) && (raw[f] > 0 || f === 'inboxWaiting')) out[f] = raw[f];
   return out;
 }
 

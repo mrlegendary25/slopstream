@@ -1,0 +1,23 @@
+{
+  "id": "claude",
+  "version": "2.1.326",
+  "results": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "n/a",
+    "S6": "pass",
+    "S7": "pass",
+    "S8": "pass",
+    "S9": "pass",
+    "S10": "pass",
+    "S11": "pass",
+    "S12": "pass",
+    "S13": "pass",
+    "S14": "pass"
+  },
+  "notes": {
+    "S5": "approval is the agent's own UI (approval: 'agent'), so the bridge has no inbound decline to test"
+  }
+}

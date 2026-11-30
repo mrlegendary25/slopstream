@@ -2,12 +2,24 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] - 2026-11-30
+
+Slopstream is now built so that supporting a new agent is a small, reviewed folder, not a change to the bridge's core. Nothing about how Claude Code or Codex work with Slopstream changes, apart from the one tightening below.
 
 ### Added
+- **Adapters.** Each agent is an adapter in `bridge/adapters/<id>/` (Claude Code, Codex and a generic MCP agent to start), behind one interface, with a manifest of what it can do. The relay session (connection, encryption, receipts, safety checks) moved to `bridge/session.js`, so every adapter and the coming terminal client share it.
+- **`slopstream agents`** shows what is supported, what is installed here, and each agent's level, inbound path, approval, guard and automatic answers. [Supported agents](./docs/agents.md) is generated from the same data.
+- **`slopstream uninit`** removes exactly what `init` wrote, and nothing of yours.
+- **A conformance kit** (`node test/conformance/run.js`): every adapter runs the same 14 scenarios, and "supported" means it passes them.
+- **Notifications on Windows and Linux** when a message is waiting in the inbox (a toast, or `notify-send`), as macOS already had.
+- **A next-prompt nudge** for agents that have a prompt hook but no push: "you have N messages waiting".
+- A push that fails now always falls back to the inbox, so a message is never lost.
+- An adapter template and a guide to adding an agent in `CONTRIBUTING.md`.
 - Operator account list (`GET /v1/admin/accounts`, behind `ADMIN_TOKEN`), version counts in `/v1/stats`, and readable `admin.js --remote stats|accounts` tables (also on a stopped relay's data folder).
 
 ### Changed
+- **Codex automatic answers are off until verified.** Its read-only helper flags were never checked on a real Codex, so `questions auto` now needs Claude Code installed. Nothing else about Codex changes.
+- `slopstream init --agent <id>` takes any supported agent id, and experimental agents print a warning.
 - The relay records the slopstream version each device last connected with. `PRIVACY.md` now says what the operator can see.
 
 ## [0.6.0] - 2026-11-29

@@ -56,7 +56,7 @@ async function waitFor(fn, ms = 8000) { const t = Date.now(); while (Date.now() 
     check(`invalid value rejected with a clear message: ${a.join(' ')}`, r.code === 1 && re.test(r.out), r.out);
   }
   const noAgent = cli(['mode', 'proj', '@carl', 'questions', 'auto'], { ...human, SLOPSTREAM_CLAUDE_BIN: path.join(TMP, 'no-such-claude'), SLOPSTREAM_CODEX_BIN: path.join(TMP, 'no-such-codex') });
-  check('auto is refused without a responder', noAgent.code === 1 && /Automatic answers need Claude Code or Codex installed/.test(noAgent.out) && !(fs.existsSync(file) && saved().peers.carl), noAgent.out);
+  check('auto is refused without a responder', noAgent.code === 1 && /Automatic answers need Claude Code installed/.test(noAgent.out) && !(fs.existsSync(file) && saved().peers.carl), noAgent.out);
   fs.writeFileSync(path.join(home, 'chats', 'damaged.json'), '{"peers":{"x":{"questions":"bogus","maxTurns":9999}}}');
   const dm = cli(['mode', 'damaged']);
   check('a damaged settings file falls back to defaults field by field', dm.code === 0 && /@x\s+questions approve, up to 4 turns/.test(dm.out), dm.out);

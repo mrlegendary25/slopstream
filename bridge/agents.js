@@ -1,64 +1,85 @@
-// Which agent (Claude Code or Codex) is this folder for? Looks at what is installed and what the folder already has.
-import fs from 'node:fs';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { resolveWindowsBin } from './winbin.js';
+// Which agent is this folder for? Asks every adapter what is installed on this machine and what the folder already has.
+import { listAdapters, getAdapter } from './adapters/index.js';
+import { ver, atLeast, binFor, defaultRun } from './adapters/util.js';
+import { CLAUDE_MIN } from './adapters/claude/index.js';
 
-// run(cmd, args) -> { status, stdout, stderr }, injectable for tests.
-// On Windows an npm-installed agent is a .cmd shim, which spawnSync can't run directly: run the script it wraps instead.
-const defaultRun = (cmd, args) => {
-  if (process.platform === 'win32') { const r = resolveWindowsBin(cmd); if (r) return spawnSync(r.file, [...r.args, ...args], { encoding: 'utf8', timeout: 8000 }); }
-  return spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000 });
-};
+export { ver, atLeast, binFor, CLAUDE_MIN };
 
-export function ver(cmd, run = defaultRun) {
-  try {
-    const r = run(cmd, ['--version']);
-    if (!r || r.error || r.status !== 0) return null;
-    const m = (r.stdout || r.stderr || '').match(/(\d+)\.(\d+)\.(\d+)/);
-    return m ? { text: m[0], parts: [+m[1], +m[2], +m[3]] } : { text: '(version unknown)', parts: null };
-  } catch { return null; }
-}
-export const atLeast = (parts, min) => { if (!parts) return true; for (let i = 0; i < 3; i++) { if (parts[i] !== min[i]) return parts[i] > min[i]; } return true; };
-
-export const CLAUDE_MIN = [2, 1, 80];
-
-// SLOPSTREAM_CLAUDE_BIN / SLOPSTREAM_CODEX_BIN: full path to the binary, for installs that are not on PATH (and for tests).
-export const binFor = (name, env = process.env) => env[`SLOPSTREAM_${name.toUpperCase()}_BIN`] || name;
-
-export function detectAgents({ cwd = process.cwd(), run = defaultRun } = {}) {
-  const installed = { claude: ver(binFor('claude'), run), codex: ver(binFor('codex'), run) };
-  const has = (f) => fs.existsSync(path.join(cwd, f));
-  const codexFolder = has('.codex');
-  const claudeFolder = has('.mcp.json') || has('CLAUDE.md');
-  const hint = codexFolder && !claudeFolder ? 'codex' : claudeFolder && !codexFolder ? 'claude' : null;
-  return { installed, hint };
+// Returns { installed: { <id>: { text, parts } | null }, hint }. `hint` is the one agent whose files are already in the folder, else null.
+export function detectAgents({ cwd = process.cwd(), run = defaultRun, env = process.env } = {}) {
+  const installed = {}, hinted = [];
+  for (const a of listAdapters()) {
+    const d = a.detect({ run, env, cwd });
+    installed[a.id] = d.version;
+    if (d.folderHint && a.id !== 'generic') hinted.push(a.id);
+  }
+  return { installed, hint: hinted.length === 1 ? hinted[0] : null };
 }
 
-const NAME = { claude: 'Claude Code', codex: 'Codex' };
+const nameOf = (id) => getAdapter(id)?.name || id;
 
 // Returns { agent, why, warnings[] }. `why` is a short phrase for the one line we print.
 export async function chooseAgent({ flag, detected, isTTY = false, ask = async () => '' }) {
   const warnings = [];
   const { installed, hint } = detected;
+  const have = listAdapters().map(a => a.id).filter(id => id !== 'generic' && installed[id]);
   let agent, why;
   if (flag) { agent = String(flag).toLowerCase(); why = 'from --agent'; }
-  else if (installed.claude && !installed.codex) { agent = 'claude'; why = 'the only agent installed'; }
-  else if (installed.codex && !installed.claude) { agent = 'codex'; why = 'the only agent installed'; }
-  else if (installed.claude && installed.codex) {
-    if (hint) { agent = hint; why = `this folder already uses ${NAME[hint]}`; }
+  else if (have.length === 1) { agent = have[0]; why = 'the only agent installed'; }
+  else if (have.length > 1) {
+    if (hint && have.includes(hint)) { agent = hint; why = `this folder already uses ${nameOf(hint)}`; }
     else if (isTTY) {
-      const a = (await ask('Which agent will use this folder? [1] Claude Code  [2] Codex (default 1): ')).trim();
-      agent = a === '2' || /^codex$/i.test(a) ? 'codex' : 'claude'; why = 'your choice';
-    } else { agent = 'claude'; why = 'both are installed and this folder does not say which'; }
+      const menu = have.map((id, i) => `[${i + 1}] ${nameOf(id)}`).join('  ');
+      const a = (await ask(`Which agent will use this folder? ${menu} (default 1): `)).trim();
+      agent = have[Number(a) - 1] || have.find(id => id === a.toLowerCase() || nameOf(id).toLowerCase() === a.toLowerCase()) || have[0]; why = 'your choice';
+    } else { agent = have[0]; why = 'several are installed and this folder does not say which'; }
   } else {
     agent = 'claude'; why = 'no agent found on this machine yet';
-    warnings.push('Neither Claude Code nor Codex was found. Install one first: Claude Code https://claude.com/claude-code  or  Codex https://github.com/openai/codex');
+    warnings.push('No supported agent was found. Install one first: Claude Code https://claude.com/claude-code  or  Codex https://github.com/openai/codex');
   }
-  if (agent === 'claude' && installed.claude && !atLeast(installed.claude.parts, CLAUDE_MIN)) {
-    warnings.push(`Channels need Claude Code 2.1.80 or newer (you have ${installed.claude.text}): claude update`);
-  }
+  const a = getAdapter(agent);
+  const note = a?.startNote && a.startNote(installed[agent]);
+  if (note) warnings.push(note);
   return { agent, why, warnings };
 }
 
-export const describeChoice = ({ agent, why }) => `Using ${NAME[agent] || agent} for this folder (${why}). To use the other one: --agent ${agent === 'claude' ? 'codex' : 'claude'}`;
+export const describeChoice = ({ agent, why }) => `Using ${nameOf(agent)} for this folder (${why}). To use another: --agent ${agent === 'claude' ? 'codex' : 'claude'} (see: slopstream agents)`;
+
+// ---- how a manifest reads in `slopstream agents` and in docs/agents.md (one place, so the table and the docs never disagree) ----
+export function inboundText(m) {
+  const paths = m.inbound.filter((p) => p !== 'notify');
+  return paths.join(' → ') + (m.inbound.includes('notify') ? ' + notify' : '');
+}
+export const approvalText = (m) => (m.approval === 'agent' ? 'agent' : 'pop-up');
+export const guardText = (m) => (m.guard === 'hook' ? 'hook' : '-');
+
+// One row per adapter: what this machine has, and what the adapter declares.
+export function agentRows({ detected = detectAgents() } = {}) {
+  return listAdapters().map((a) => ({
+    id: a.id, name: a.name, installed: detected.installed[a.id]?.text || null, level: a.manifest.level,
+    inbound: inboundText(a.manifest), approval: approvalText(a.manifest), guard: guardText(a.manifest), autoAnswers: !!a.manifest.responder,
+    testedVersion: a.manifest.testedVersion,
+  }));
+}
+
+export function renderAgents(rows) {
+  const head = ['Agent', 'Installed', 'Level', 'Inbound', 'Approval', 'Guard', 'Auto answers'];
+  const body = rows.map((r) => [r.name, r.installed || '-', r.level, r.inbound, r.approval, r.guard, r.autoAnswers ? 'yes' : 'no']);
+  const w = head.map((h, i) => Math.max(h.length, ...body.map((r) => String(r[i]).length)));
+  const line = (r) => r.map((c, i) => String(c).padEnd(w[i])).join('  ').trimEnd();
+  return [line(head), ...body.map(line)].join('\n');
+}
+
+// Decision G3 and G7. An adapter that can't show a message to the person first relies on the bridge's pop-up, which Linux doesn't have.
+// Codex and generic already worked this way before adapters existed, so for them this is a warning; every newer adapter is refused.
+const BEFORE_ADAPTERS = new Set(['codex', 'generic']);
+export function initNotes(adapter, { env = process.env, platform = process.platform } = {}) {
+  const warnings = []; let refuse = null;
+  if (adapter.manifest.level === 'experimental') warnings.push(`${adapter.name} support is experimental: part of the safety rules depends on the model following them. Read docs/agents.md before relying on it.`);
+  if (adapter.manifest.approval === 'native' && platform === 'linux' && !env.SLOPSTREAM_GATE_CMD) {
+    const msg = "this agent needs approval pop-ups, which Linux doesn't have yet: set SLOPSTREAM_GATE_CMD to your own approver";
+    if (BEFORE_ADAPTERS.has(adapter.id)) warnings.push(`On Linux, ${msg} (until then incoming and outgoing messages are refused, not delivered).`);
+    else refuse = msg;
+  }
+  return { warnings, refuse };
+}

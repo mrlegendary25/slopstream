@@ -8,10 +8,12 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { loadConfig, saveConfig, deleteSecret, deleteSecrets, configFile, DEFAULT_RELAY, codexThreadFile, pausedFile, defaultHome } from './config.js';
 import { admin, nextMsg, normCode } from './net.js';
-import { runInit } from './init.js';
+import { runInit, runUninit } from './init.js';
 import { maybeNotifyUpdate } from './update-check.js';
 import { RelayError, explain } from './errors.js';
-import { detectAgents, chooseAgent, describeChoice } from './agents.js';
+import { detectAgents, chooseAgent, describeChoice, agentRows, renderAgents, initNotes } from './agents.js';
+import { requireAdapter, adapterIds } from './adapters/index.js';
+import { responderAvailable } from './responder.js';
 import { runLogin, openBrowser } from './login.js';
 import { httpBase, getJson } from './http.js';
 import { runDoctor, readFolder } from './doctor.js';
@@ -53,6 +55,10 @@ async function pickAgent() {
   const choice = await chooseAgent({ flag: opt('agent'), detected: detectAgents({ cwd: process.cwd() }), isTTY: !!(process.stdin.isTTY && process.stdout.isTTY), ask });
   if (!opt('agent')) console.log(describeChoice(choice));
   for (const w of choice.warnings) console.log(`WARNING: ${w}`);
+  const adapter = (() => { try { return requireAdapter(choice.agent); } catch (e) { die(e.message); } })();
+  const notes = initNotes(adapter);
+  if (notes.refuse) die(`${adapter.name}: ${notes.refuse}`);
+  for (const w of notes.warnings) console.log(`WARNING: ${w}`);
   return choice.agent;
 }
 
@@ -63,7 +69,7 @@ async function initFolder(chat) {
   return r;
 }
 function printStart(r) {
-  if (r && r.agent !== 'claude') console.log(r.next.join('\n'));
+  if (r) console.log(r.next.join('\n'));
   else console.log('Start the linked session with:\n  claude --dangerously-load-development-channels server:slopstream');
 }
 const peersOf = (members) => members.map(p => `${p.user}/${p.chat}`).join(', ');
@@ -379,7 +385,7 @@ async function main() {
       }
       const loose = Object.entries(patch).some(([k, v]) => loosens(k, cur[k], v)) || (guard !== undefined && loosens('guard', settings.guard, guard));
       if (loose) requireHuman('mode (this loosens a setting)');
-      if (patch.questions === 'auto') { const inst = detectAgents().installed; if (!inst.claude && !inst.codex) die('Automatic answers need Claude Code or Codex installed.\n  → Install one, then try again.'); }
+      if (patch.questions === 'auto' && !responderAvailable()) die("Automatic answers need Claude Code installed (Codex isn't verified for this yet).\n  → Install Claude Code, then try again.");
       if (peer) settings.peers[peer] = { ...settings.peers[peer], ...patch }; else settings.default = { ...settings.default, ...patch };
       if (guard !== undefined) settings.guard = guard;
       saveChatSettings(chat, settings);
@@ -576,12 +582,25 @@ async function main() {
       break;
     }
     case 'init': {
-      const chat = rest[0]; if (!chat) die('usage: slopstream init <chat-label> [--agent claude|codex]   (run inside the project folder)');
+      const chat = rest[0]; if (!chat) die('usage: slopstream init <chat-label> [--agent <id>]   (run inside the project folder)');
       const r = runInit({ chat, agent: await pickAgent(), cwd: process.cwd(), home: opt('home') });
       console.log(`Set up ${r.agent} in ${process.cwd()}: wrote ${r.written.join(' and ')}`);
       for (const w of r.warnings || []) console.log(`WARNING: ${w}`);
-      if (r.agent === 'claude') console.log('Start the linked session with:\n  claude --dangerously-load-development-channels server:slopstream');
-      else console.log(r.next.join('\n'));
+      console.log(r.next.join('\n'));
+      break;
+    }
+    case 'uninit': {
+      // The reverse of init: removes exactly what init wrote in this folder (your own text in CLAUDE.md / AGENTS.md and other servers stay).
+      const flag = opt('agent');
+      if (flag && !adapterIds().includes(String(flag).toLowerCase())) die(`unknown agent "${flag}". Valid agents: ${adapterIds().join(', ')}`);
+      const r = runUninit({ agent: flag, cwd: process.cwd() });
+      console.log(r.removed.length ? `Removed slopstream from ${process.cwd()}: ${r.removed.join(', ')}` : 'Nothing to remove: this folder has no slopstream setup.');
+      break;
+    }
+    case 'agents': {
+      const rows = agentRows();
+      if (args.includes('--json')) console.log(JSON.stringify(rows, null, 2));
+      else console.log(renderAgents(rows) + '\n\nLevels: supported = passes every conformance check and the safety bar; experimental = part of the safety depends on the model. Details: docs/agents.md');
       break;
     }
     case 'codex-hook': {
@@ -633,7 +652,8 @@ usage: slopstream <command>
   report <user> [what happened]      tell the relay's operator about someone (never sends message text)
   unlink <chat>                      leave a link; dissolves it if fewer than 2 chats would remain
   pause <chat> / resume <chat>       stop / restart a chat connecting to the relay, without unlinking it
-  init <chat> [--agent claude|codex] (in a project folder) re-wire this folder for Claude Code or Codex
+  init <chat> [--agent <id>]         (in a project folder) wire this folder for an agent; uninit [--agent <id>] undoes it
+  agents [--json]                    which agents Slopstream supports, what is installed here, and how well each is supported
   doctor [--chat <label>] [--json]   check every step (login, relay, this folder, link) and print the fix for each problem
   login [--relay <url>]              log in with GitHub (once per machine)
   devices [add|revoke <id>]          list the devices logged in as you; add a new one (compare 20 digits) or revoke one

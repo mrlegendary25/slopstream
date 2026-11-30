@@ -1,0 +1,24 @@
+{
+  "id": "generic",
+  "version": null,
+  "results": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "S7": "pass",
+    "S8": "pass",
+    "S9": "pass",
+    "S10": "n/a",
+    "S11": "pass",
+    "S12": "pass",
+    "S13": "n/a",
+    "S14": "pass"
+  },
+  "notes": {
+    "S10": "this adapter declares no tool guard hook (guard: null)",
+    "S13": "this adapter has no rules file; the rules travel in the MCP instructions only"
+  }
+}

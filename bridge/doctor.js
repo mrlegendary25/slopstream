@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadConfig, configFile, defaultHome, pausedFile } from './config.js';
 import { admin, nextMsg } from './net.js';
 import { httpBase, getJson } from './http.js';
-import { ver, atLeast, binFor, CLAUDE_MIN } from './agents.js';
+import { listAdapters, getAdapter } from './adapters/index.js';
 import { VERSION, cmpVersion } from './version.js';
 import { latestVersion } from './update-check.js';
 import { RelayError } from './errors.js';
@@ -13,28 +13,13 @@ import { loadLocalKeys, fetchDeviceList } from './keys-local.js';
 import { verifyDeviceList } from './crypto/keys.js';
 import { getPin, hostOf } from './peers.js';
 
-const START_CLAUDE = 'claude --dangerously-load-development-channels server:slopstream';
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 
-// What this folder is wired to: { agent, chat, server, home } from .mcp.json or .codex/config.toml, or null.
+// What this folder is wired to: { agent, chat, server, home, ... } from the first adapter that finds its own config here, or null.
 export function readFolder(cwd) {
-  const mcp = read(path.join(cwd, '.mcp.json'));
-  if (mcp) {
-    try {
-      const e = JSON.parse(mcp).mcpServers?.slopstream;
-      if (e) return { agent: 'claude', chat: e.env?.SLOPSTREAM_CHAT || null, server: (e.args || [])[0] || null, home: e.env?.SLOPSTREAM_HOME || null };
-    } catch { /* not JSON: treated as not wired */ }
-  }
-  const toml = read(path.join(cwd, '.codex', 'config.toml'));
-  if (toml && /\[mcp_servers\.slopstream\]/.test(toml)) {
-    const arg = /args\s*=\s*\[\s*"((?:[^"\\]|\\.)*)"/.exec(toml)?.[1];
-    return {
-      agent: 'codex',
-      chat: /SLOPSTREAM_CHAT\s*=\s*"([^"]*)"/.exec(toml)?.[1] || null,
-      server: arg ? arg.replace(/\\\\/g, '\\') : null,
-      home: /SLOPSTREAM_HOME\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(toml)?.[1]?.replace(/\\\\/g, '\\') || null,
-      hook: /\[\[hooks\.SessionStart\]\]/.test(toml) && /codex-hook/.test(toml),
-    };
+  for (const a of listAdapters()) {
+    const f = a.inspect({ cwd });
+    if (f) return { agent: a.id, ...f };
   }
   return null;
 }
@@ -88,13 +73,16 @@ export async function collectChecks({ cwd = process.cwd(), chat: chatOpt, env = 
 
   // 8-10. the folder
   const chat = chatOpt || folder?.chat || null;
-  if (!folder) add('folder', false, 'this folder is not set up for slopstream (no slopstream entry in .mcp.json or .codex/config.toml)', `slopstream init ${chat || '<chat>'}`);
-  else if (!folder.server || !fs.existsSync(folder.server)) add('folder', false, `${folder.agent === 'claude' ? '.mcp.json' : '.codex/config.toml'} points at a file that is gone (${folder.server || 'no path'})`, 'npm install -g slopstream, then: slopstream init ' + (chat || '<chat>'));
+  const adapter = folder ? getAdapter(folder.agent) : null;
+  const cfgFile = adapter?.manifest.configFiles[0] || 'the agent config';
+  if (!folder) add('folder', false, `this folder is not set up for slopstream (no slopstream entry in ${listAdapters().flatMap(a => a.manifest.configFiles.slice(0, 1)).join(' or ')})`, `slopstream init ${chat || '<chat>'}`);
+  else if (!folder.server || !fs.existsSync(folder.server)) add('folder', false, `${cfgFile} points at a file that is gone (${folder.server || 'no path'})`, 'npm install -g slopstream, then: slopstream init ' + (chat || '<chat>'));
   else if (folder.server.includes(`${path.sep}_npx${path.sep}`)) add('folder', false, "this folder points into npx's temporary cache, which can be deleted", 'npm install -g slopstream, then: slopstream init ' + (chat || '<chat>'));
-  else add('folder', true, `folder is set up for ${folder.agent === 'claude' ? 'Claude Code' : 'Codex'}`);
+  else add('folder', true, `folder is set up for ${adapter.name}`);
 
-  const rulesFile = folder ? (folder.agent === 'claude' ? 'CLAUDE.md' : 'AGENTS.md') : null;
+  const rulesFile = adapter?.manifest.rulesFile || null;
   if (!folder) add('rules', null, 'skipped (folder is not set up)');
+  else if (!rulesFile) add('rules', null, `${adapter.name} has no rules file; the safety rules travel in the MCP instructions`);
   else if ((read(path.join(cwd, rulesFile)) || '').includes('<!-- slopstream:start -->')) add('rules', true, `${rulesFile} has the safety rules`);
   else add('rules', false, `${rulesFile} is missing the slopstream safety rules`, `slopstream init ${chat || '<chat>'}`);
 
@@ -119,7 +107,7 @@ export async function collectChecks({ cwd = process.cwd(), chat: chatOpt, env = 
   else {
     add('linked', true, `linked with ${mine.peers.map(p => `${p.user}/${p.chat}`).join(', ')}`);
     add('peers', null, mine.peers.map(p => `${p.user} is ${p.online ? 'online' : 'offline'}`).join(', '));
-    add('session', null, mine.me.online ? "this chat's agent session is online" : `this chat's agent session is not running. Start it with: ${folder?.agent === 'codex' ? 'codex' : START_CLAUDE}`);
+    add('session', null, mine.me.online ? "this chat's agent session is online" : `this chat's agent session is not running. Start it with: ${adapter?.startCommand(chat) || 'your agent'}`);
   }
 
   // encryption keys (read-only: doctor never creates or publishes keys)
@@ -152,27 +140,13 @@ export async function collectChecks({ cwd = process.cwd(), chat: chatOpt, env = 
   }
   if (ws) { try { ws.close(); } catch { /* closing */ } }
 
-  // the tool guard hooks (Claude folders)
-  if (folder?.agent === 'claude') {
-    let hooks = null; try { hooks = JSON.parse(read(path.join(cwd, '.claude', 'settings.local.json')) || '{}').hooks || null; } catch { /* unreadable */ }
-    const has = (ev) => (hooks?.[ev] || []).some(e => (e.hooks || []).some(h => String(h.command || '').includes('hook.js')));
-    if (has('PreToolUse') && has('UserPromptSubmit')) add('hooks', true, 'the tool guard and prompt hooks are installed');
-    else add('hooks', false, "the tool guard hooks are not installed in this folder, so a peer's message isn't stopped from leading to a tool call", `slopstream init ${chat || '<chat>'}`);
-  } else add('hooks', null, folder ? 'no hooks for Codex (its own approval pop-up covers this)' : 'skipped');
-
-  // 15-16. agent
-  if (folder?.agent === 'claude') {
-    const c = ver(binFor('claude', env));
-    if (!c) add('claude', false, 'Claude Code was not found on this machine', 'Install Claude Code: https://claude.com/claude-code');
-    else if (!atLeast(c.parts, CLAUDE_MIN)) add('claude', false, `Claude Code ${c.text} is too old for channels (needs 2.1.80)`, 'claude update');
-    else add('claude', true, `Claude Code ${c.text}`);
-  } else add('claude', null, 'not a Claude folder');
-  if (folder?.agent === 'codex') {
-    const c = ver(binFor('codex', env));
-    if (!c) add('codex', false, 'Codex was not found on this machine', 'Install Codex: https://github.com/openai/codex');
-    else if (!folder.hook) add('codex', false, 'the Codex hook that records this chat is missing from .codex/config.toml', `slopstream init ${chat || '<chat>'} --agent codex`);
-    else add('codex', true, `Codex ${c.text}, hook present`);
-  } else add('codex', null, 'not a Codex folder');
+  // the agent's own checks (tool guard hooks, version, hook records): each adapter answers for its folder.
+  // Rows keep their old ids, so a Claude folder still shows `claude` and a Codex folder `codex`, with the other marked as not applicable.
+  const own = adapter ? adapter.checks({ cwd, env, folder, chat }) : [];
+  const byId = new Map(own.map(c => [c.id, c]));
+  const fallback = { hooks: folder ? `no tool guard hooks for ${adapter.name}` : 'skipped', claude: 'not a Claude folder', codex: 'not a Codex folder' };
+  for (const id of ['hooks', 'claude', 'codex']) { const c = byId.get(id); if (c) add(c.id, c.ok, c.msg, c.fix); else add(id, null, fallback[id]); }
+  for (const c of own) if (!['hooks', 'claude', 'codex'].includes(c.id)) add(c.id, c.ok, c.msg, c.fix);
 
   return out;
 }

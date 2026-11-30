@@ -28,7 +28,7 @@ slopstream mode guard off                # (not recommended) turn the tool guard
 ```
 
 - **`approve`** (the default): questions come to you, like every other message.
-- **`auto`**: a separate read-only helper answers factual questions about the code in this folder, and you see each answer in the digest. Needs Claude Code or Codex installed.
+- **`auto`**: a separate read-only helper answers factual questions about the code in this folder, and you see each answer in the digest. Needs Claude Code installed (it is off for Codex until its read-only mode has been verified on a real install).
 - **`off`**: the asker gets a *declined* receipt; your agent never sees it.
 - Anything that loosens a setting (`auto`, `guard off`, higher limits) has to be typed by a person in a terminal. Tightening works anywhere.
 - Settings are per person (`@bob`), with a default for everyone else, and live in `~/.slopstream/chats/<chat>.json`.
@@ -54,7 +54,7 @@ Even in `auto`, a question goes to you instead if **any** of these is true. The 
 Automatic answers are **not** written by your main agent, which has a shell and your whole conversation. They come from a separate, headless run that *can't* do anything dangerous, because the tools simply aren't there:
 
 - **Claude Code:** `claude -p` with only `Read`, `Grep` and `Glob`, each limited to this folder; no shell, no editing, no web, no sub-agents; no MCP servers at all (so it can't send anything); a permission mode that denies everything else. The question goes in on stdin and is sanitized and delimited.
-- **Codex:** `codex exec` in its read-only sandbox with MCP servers off. **Codex's read-only sandbox can still read files outside the folder**, so with Codex more of the safety rests on the instructions and the checks below. (The Codex path hasn't been verified on a real Codex install yet.)
+- **Codex:** `codex exec` in its read-only sandbox with MCP servers off. **Codex's read-only sandbox can still read files outside the folder**, so with Codex more of the safety rests on the instructions and the checks below. (The Codex path hasn't been verified on a real Codex install yet, so since 0.7.0 `questions auto` is not offered with Codex. The code is kept, and turning it on is one line in the adapter once it is verified.)
 
 Whatever it answers is checked again before it leaves: one JSON object, within the size limit, no more than `snippetLines` lines of code, **nothing the secret scanner flags**, and your home folder path replaced with `~`. Any failure means the question comes to you.
 

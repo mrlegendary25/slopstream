@@ -11,28 +11,16 @@ import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { sanitize } from './inbound.js';
-import { binFor } from './agents.js';
+import { listAdapters, getAdapter } from './adapters/index.js';
 import { scanSecrets } from './secret-scan.js';
 import { resolveWindowsBin } from './winbin.js';
 
 export const RESPONDER_TIMEOUT_MS = 120000;
 const MAX_WAITING = 3;
 
-// Everything that isn't read-only is removed (and named again as denied, for agent versions where --tools is looser).
-export const CLAUDE_DENIED = ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Task', 'Agent'];
-
-export function claudeArgs(cwd) {
-  const abs = path.resolve(cwd).replace(/\\/g, '/');
-  const scope = (t) => `${t}(//${abs.replace(/^\/+/, '')}/**)`; // //path = an absolute path in Claude Code's rule syntax; a Windows drive path is C:/...
-  return ['-p', '--output-format', 'json', '--max-turns', '8',
-    '--tools', 'Read,Grep,Glob',
-    '--allowedTools', scope('Read'), scope('Grep'), scope('Glob'),
-    '--disallowedTools', ...CLAUDE_DENIED,
-    '--permission-mode', 'dontAsk',
-    '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-    '--no-session-persistence'];
-}
-export const codexArgs = () => ['exec', '--sandbox', 'read-only', '--ask-for-approval', 'never', '--json', '-c', 'mcp_servers={}'];
+// The per-agent arguments live in the adapters; re-exported here because tests and docs point at this file.
+export { claudeArgs, CLAUDE_DENIED } from './adapters/claude/index.js';
+export { codexArgs } from './adapters/codex/index.js';
 
 // The prompt is a fixed template. The peer's words sit inside one delimited block, sanitized, and are described as untrusted.
 export function buildPrompt(question) {
@@ -113,32 +101,29 @@ function defaultProbe(cmd, args) {
   if (process.platform === 'win32') { const r = resolveWindowsBin(cmd); if (!r) return { status: null, error: new Error('not found') }; return spawnSync(r.file, [...r.args, ...args], { encoding: 'utf8', timeout: 8000 }); }
   return spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000 });
 }
-// Which agent can run the helper: the preferred one if it is installed, else the other, else none.
+// Which agent can run the helper: the preferred one if it is installed, else another adapter that has a verified read-only mode, else none.
+// An adapter whose manifest says `responder: false` (Codex, until its flags are verified on a real install) is never offered.
 export function responderAvailable({ prefer = 'claude', env = process.env, run: runCmd = defaultProbe } = {}) {
-  const ok = (name) => { try { const r = runCmd(binFor(name, env), ['--version']); return !!r && !r.error && r.status === 0; } catch { return false; } };
-  return (prefer === 'codex' ? ['codex', 'claude'] : ['claude', 'codex']).find(ok) || null;
+  const cands = listAdapters().filter((a) => a.manifest.responder && a.responder);
+  const ordered = [...cands.filter((a) => a.id === prefer), ...cands.filter((a) => a.id !== prefer)];
+  return ordered.find((a) => a.responder.available({ env, run: runCmd }))?.id || null;
 }
 
 export async function answerQuestion({ agent, cwd, question, limits = {}, env = process.env, timeoutMs = RESPONDER_TIMEOUT_MS, home }) {
   if (!(await slot())) return { status: 'error', reason: 'busy' };
   try {
-    const bin = binFor(agent, env);
+    const adapter = getAdapter(agent);
+    if (!adapter?.responder) return { status: 'error', reason: 'no_agent' };
+    const bin = env[`SLOPSTREAM_${agent.toUpperCase().replace(/-/g, '_')}_BIN`] || agent;
     let file = bin, pre = [];
     if (process.platform === 'win32') { const r = resolveWindowsBin(bin); if (!r) return { status: 'error', reason: 'no_agent' }; file = r.file; pre = r.args; }
-    const args = agent === 'codex' ? codexArgs() : claudeArgs(cwd);
+    const args = adapter.responder.args({ cwd });
     const r = await run(file, [...pre, ...args], { cwd, input: buildPrompt(question), env: { ...env, SLOPSTREAM_RESPONDER: '1' }, timeoutMs });
     if (r.error) return { status: 'error', reason: r.error === 'spawn_failed' ? 'no_agent' : r.error };
     if (r.code !== 0) return { status: 'error', reason: 'agent_failed' };
-    let reply = r.out, costUsd;
-    if (agent !== 'codex') {
-      let j; try { j = JSON.parse(r.out); } catch { return { status: 'error', reason: 'not_json' }; }
-      if (j.is_error || (j.subtype && j.subtype !== 'success')) return { status: 'error', reason: 'agent_failed' };
-      reply = j.result; costUsd = j.total_cost_usd;
-    } else {
-      // `codex exec --json` prints one event per line; the last one that carries text is the answer. (Not verified against a real Codex here.)
-      const texts = r.out.split('\n').map((l) => { try { const e = JSON.parse(l); return e?.msg?.message ?? e?.item?.text ?? e?.message ?? null; } catch { return null; } }).filter((x) => typeof x === 'string');
-      reply = texts.length ? texts[texts.length - 1] : r.out;
-    }
+    const parsed = adapter.responder.parse(r.out);
+    if (parsed.error) return { status: 'error', reason: parsed.error };
+    const reply = parsed.reply, costUsd = parsed.costUsd;
     const checked = checkAnswer(parseReply(reply), { ...limits, home });
     if (!checked.ok) return { status: 'error', reason: checked.reason, costUsd };
     const { ok: _ok, ...result } = checked;
