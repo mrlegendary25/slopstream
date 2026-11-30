@@ -122,9 +122,14 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: args = {} } = req.params;
   const wrap = (r) => ({ content: [{ type: 'text', text: r.text }], isError: r.isError });
   if (!['link_status', 'check_inbox', 'send_message'].includes(name) || (name === 'check_inbox' && PUSH)) throw new Error(`unknown tool: ${name}`);
-  if (leaderClient) return wrap(await leaderClient.call(name, args));
-  if (!session) return wrap({ text: 'The slopstream bridge is still starting. Try again in a moment.', isError: true });
-  return wrap(await runTool(name, args));
+  // Through the leader, or here. If the leader just went away (or this copy is still taking over), wait a moment for the takeover and try again.
+  let r;
+  for (let attempt = 0; attempt < 9; attempt++) {
+    r = leaderClient ? await leaderClient.call(name, args) : session ? await runTool(name, args) : { text: 'The slopstream bridge is still starting. Try again in a moment.', isError: true, gone: true };
+    if (!r.gone) break;
+    await new Promise((res) => setTimeout(res, 700));
+  }
+  return wrap(r);
 });
 
 await mcp.connect(new StdioServerTransport());

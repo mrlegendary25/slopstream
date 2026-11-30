@@ -78,10 +78,10 @@ export function connectLeader({ home, chat }) {
       if (!ready) { if (m.ok) { ready = true; clearTimeout(t); resolve(client); } return; }
       const p = pending.get(m.id); if (p) { pending.delete(m.id); clearTimeout(p.t); p.resolve({ text: m.text, isError: !!m.isError }); }
     });
-    c.on('close', () => { closed = true; for (const [, p] of pending) { clearTimeout(p.t); p.resolve({ text: 'The slopstream bridge for this chat went away. Try again in a moment.', isError: true }); } pending.clear(); for (const f of closers) f(); });
+    c.on('close', () => { closed = true; for (const [, p] of pending) { clearTimeout(p.t); p.resolve({ text: 'The slopstream bridge for this chat went away. Try again in a moment.', isError: true, gone: true }); } pending.clear(); for (const f of closers) f(); });
     const client = {
       call(tool, args) {
-        if (closed) return Promise.resolve({ text: 'The slopstream bridge for this chat went away. Try again in a moment.', isError: true });
+        if (closed) return Promise.resolve({ text: 'The slopstream bridge for this chat went away. Try again in a moment.', isError: true, gone: true });
         return new Promise((res) => { const id = ++seq; const timer = setTimeout(() => { pending.delete(id); res({ text: 'The slopstream bridge did not answer in time.', isError: true }); }, CALL_TIMEOUT_MS); pending.set(id, { resolve: res, t: timer }); c.write(JSON.stringify({ id, tool, args }) + '\n'); });
       },
       onClose(fn) { closers.push(fn); if (closed) fn(); },

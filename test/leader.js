@@ -42,7 +42,7 @@ async function bridge(agent, chat) {
   const env = { ...process.env, SLOPSTREAM_HOME: homeM, SLOPSTREAM_CHAT: chat, SLOPSTREAM_AGENT: agent, SLOPSTREAM_GATE_CMD: `"${process.execPath}" "${gate}"` };
   await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(ROOT, 'bridge/server.js')], env, stderr: 'ignore' }));
   const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, text: r.content[0].text }; };
-  return { client, call, status: async () => JSON.parse((await call('link_status')).text) };
+  return { client, call, status: async () => { try { return JSON.parse((await call('link_status')).text); } catch { return {}; } } };
 }
 
 // ---- Claude Desktop: two copies, one chat ----
