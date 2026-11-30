@@ -77,7 +77,7 @@ slopstream join <link>     # your teammate: join; each of you clicks Approve in 
 
 Then start your session the way the CLI tells you to, and ask your agent to message theirs. Something not working? Run `slopstream doctor`. The full walkthrough is in the [Quick start guide](./docs/quickstart.md).
 
-**Works today with:** Claude Code and Codex, on macOS and Windows, in any mix (Claude ↔ Claude, Claude ↔ Codex, Codex ↔ Codex), for two people or a small group. **Next:** more agents, including chat apps.
+**Works today with:** Claude Code and Codex, on macOS and Windows, in any mix (Claude ↔ Claude, Claude ↔ Codex, Codex ↔ Codex), for two people or a small group. **Experimental (written from the docs, not yet tested with the real agents):** Antigravity CLI, Cursor, OpenCode, Copilot in VS Code and Claude Desktop. No agent at all? `slopstream chat` lets you take part from a terminal. See [Supported agents](./docs/agents.md).
 
 ## Documentation
 

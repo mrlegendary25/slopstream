@@ -21,6 +21,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { listAdapters, getAdapter } from '../../bridge/adapters/index.js';
 import { RULES } from '../../bridge/session.js';
 import { saveConfig } from '../../bridge/config.js';
+import { writeActivity } from '../../bridge/activity.js';
 import { pairBoth } from '../../bridge/net.js';
 
 // The peer session in this process logs every receipt; keep the report readable (CONFORMANCE_VERBOSE=1 shows it).
@@ -46,6 +47,8 @@ export async function runAdapter(id, port) {
   const m = adapter.manifest;
   const driver = (await import(`../../bridge/adapters/${id}/conformance.js`)).default;
   const TMP = fs.mkdtempSync(path.join(os.tmpdir(), `ss-conf-${id}-`));
+  const savedEnv = { ...process.env };
+  Object.assign(process.env, driver.processEnv?.(TMP) || {}); // an adapter with a global config gets a temporary one here
   const results = {}, notes = {};
   const set = (s, ok, why = '') => { results[s] = ok === 'n/a' ? 'n/a' : ok ? 'pass' : 'fail'; if (why) notes[s] = why; };
 
@@ -189,6 +192,9 @@ export async function runAdapter(id, port) {
     await sleep(30);
     const tag = 'guard-' + Math.random().toString(36).slice(2, 7);
     await peer.send({ text: `FYI ${tag}` }); await sawText(tag); await sleep(30);
+    // With the bridge's pop-up on, approving a message counts as the person acting (so the activity record says "human is current").
+    // The hook is still what must answer "ask" when a message arrived after the person's last action, so put the record in that state directly.
+    if (m.approval === 'native') writeActivity('chatM', { lastInboundAt: Date.now() + 5 }, homeM);
     const askedAfterInbound = driver.hookInput.asked(hook('pre-tool', driver.hookInput.preTool('Bash', { command: 'ls' })));
     await sleep(30); hook('prompt', driver.hookInput.prompt('go on'));
     const quietAfterPrompt = !driver.hookInput.asked(hook('pre-tool', driver.hookInput.preTool('Bash', { command: 'ls' })));
@@ -222,13 +228,15 @@ export async function runAdapter(id, port) {
   await safe('S11', async () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), `ss-conf-folder-${id}-`));
     fs.writeFileSync(path.join(d, 'README.md'), '# project\n');
-    const before = snap(d);
+    const watched = driver.watch?.(TMP); // a global config outside the folder is part of the snapshot too
+    const snapAll = () => snap(d) + (watched && fs.existsSync(watched) ? '\n' + read(watched) : '');
+    const before = snapAll();
     adapter.install({ chat: 'chatM', cwd: d, home: {} });
-    const once = snap(d);
+    const once = snapAll();
     adapter.install({ chat: 'chatM', cwd: d, home: {} });
-    const twice = snap(d);
+    const twice = snapAll();
     adapter.uninstall({ cwd: d, chat: 'chatM' });
-    set('S11', once === twice && snap(d) === before, 'install must be idempotent and uninstall must leave the folder byte-identical');
+    set('S11', once === twice && snapAll() === before, 'install must be idempotent and uninstall must leave the folder byte-identical');
     fs.rmSync(d, { recursive: true, force: true });
   });
   await safe('S12', async () => {
@@ -255,6 +263,7 @@ export async function runAdapter(id, port) {
   if (peer) { peer.state.fatal = 'FATAL: done'; peer.state.ws?.terminate(); }
   await killRelay();
   fs.rmSync(TMP, { recursive: true, force: true });
+  for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
   const ordered = {}; for (const s of Object.keys(SCENARIOS)) ordered[s] = results[s] || 'fail';
   const failedNotes = {}; for (const s of Object.keys(ordered)) if (notes[s] && ordered[s] !== 'pass') failedNotes[s] = notes[s];
   const out = { id, version: m.testedVersion, results: ordered, notes: failedNotes };

@@ -11,7 +11,7 @@ import { inboundText, approvalText, guardText } from '../bridge/agents.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'docs/agents.md');
 // Where each agent's setup is explained (a page per agent arrives with the adapter; until then the closest page).
-const SETUP = { claude: ['Quick start', './quickstart'], codex: ['Codex', './codex'], generic: ['Using Slopstream', './using'], human: ['Using Slopstream', './using'] };
+const SETUP = { claude: ['Quick start', './quickstart'], codex: ['Codex', './codex'], generic: ['Using Slopstream', './using'], human: ['Terminal client', './agents/human'], antigravity: ['Antigravity CLI', './agents/antigravity'], cursor: ['Cursor', './agents/cursor'], opencode: ['OpenCode', './agents/opencode'], copilot: ['Copilot in VS Code', './agents/copilot'], 'claude-desktop': ['Claude Desktop', './agents/claude-desktop'] };
 
 function conformance(id) {
   let r; try { r = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/conformance/results', `${id}.json`), 'utf8')); } catch { return { text: 'not run', na: [] }; }
@@ -23,7 +23,7 @@ function conformance(id) {
 export function render() {
   const rows = listAdapters().map((a) => {
     const m = a.manifest, c = conformance(a.id), [stext, slink] = SETUP[a.id] || ['', ''];
-    return `| ${a.name} | ${m.level} | ${inboundText(m)} | ${approvalText(m)} | ${guardText(m)} | ${m.responder ? 'yes' : 'no'} | ${m.testedVersion || 'any'} | ${c.text} | ${stext ? `[${stext}](${slink})` : '-'} |`;
+    return `| ${a.name} | ${m.level} | ${inboundText(m)} | ${approvalText(m)} | ${guardText(m)} | ${m.responder ? 'yes' : 'no'} | ${m.testedVersion || (a.builtin || a.id === 'generic' ? 'n/a' : 'not tested yet')} | ${c.text} | ${stext ? `[${stext}](${slink})` : '-'} |`;
   });
   const na = listAdapters().flatMap((a) => conformance(a.id).na.map(([s, why]) => `- **${a.name}, ${s}:** ${why}.`));
   return `# Supported agents
@@ -43,7 +43,7 @@ ${rows.join('\n')}
 - **Approval.** Who approves messages by default. *agent* is the agent's own permission prompt. *pop-up* is Slopstream's own pop-up, which asks you before the agent sees an incoming message and before an outgoing one is sent. Pop-ups work on macOS and Windows; on Linux set \`SLOPSTREAM_GATE_CMD\` to your own approver.
 - **Guard.** *hook* means the agent can be made to ask you before a tool call runs once a peer's message has arrived. A dash means the agent has no such hook.
 - **Auto answers.** Whether Slopstream may let a read-only copy of the agent answer a peer's simple questions by itself (see [Answering by itself](./autonomy)). It is "no" until a headless read-only mode has been verified on a real install.
-- **Tested with.** The agent version the adapter's research and conformance were checked against. "any" means there is no agent binary to check.
+- **Tested with.** The agent version the adapter's research and conformance were checked against. "not tested yet" means the adapter was written from the vendor's docs and has not been run with the real agent; "n/a" means there is no agent binary to check.
 - **Conformance.** Scenarios passed out of those that apply. Every adapter runs the same 14 scenarios: tools listed, send, receive, offline peer, declined, injection, oversized, reconnect, secret, guard, install, doctor, rules and action request.
 
 ## The safety bar for "supported"

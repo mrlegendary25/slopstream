@@ -45,10 +45,11 @@ check('registry: the folders on disk are exactly the registered adapters (templa
 check('registry: getAdapter is exact (no prototype names)', getAdapter('claude')?.id === 'claude' && getAdapter('constructor') === null && getAdapter('nope') === null);
 
 const bad = spawnSync('node', [path.join(ROOT, 'bridge/server.js')], { env: { ...process.env, SLOPSTREAM_AGENT: 'nope', SLOPSTREAM_HOME: path.join(ROOT, 'no-such-home') }, encoding: 'utf8', timeout: 15000 });
-check('unknown agent id is a clear fatal error that lists the valid ids', bad.status === 1 && /unknown agent "nope"/.test(bad.stderr) && /claude, codex, generic, human/.test(bad.stderr), bad.stderr);
+check('unknown agent id is a clear fatal error that lists the valid ids', bad.status === 1 && /unknown agent "nope"/.test(bad.stderr) && bad.stderr.includes(`Valid agents: ${listAdapters().map(a => a.id).join(', ')}`), bad.stderr);
 
 check('docs/agents.md is up to date with the manifests and conformance results (run: node scripts/agents-matrix.js)', spawnSync('node', [path.join(ROOT, 'scripts/agents-matrix.js'), '--check'], { encoding: 'utf8' }).status === 0);
 check('every adapter folder has a CODEOWNERS line', listAdapters().every(a => fs.readFileSync(path.join(ROOT, '.github/CODEOWNERS'), 'utf8').includes(`/bridge/adapters/${a.id}/`)));
+check('every adapter that links a ./agents/<id> page has one', ['human','antigravity','cursor','opencode','copilot','claude-desktop'].every(i => fs.existsSync(path.join(ROOT, `docs/agents/${i}.md`))) && fs.existsSync(path.join(ROOT, 'docs/agents/writing-an-adapter.md')));
 check('the template folder exists and is not registered', fs.existsSync(path.join(DIR, '_template/index.js')) && !Object.keys(ADAPTERS).some(k => k.startsWith('_')));
 
 // ---- the CLI through the registry ----

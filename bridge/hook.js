@@ -72,6 +72,14 @@ export function promptOutput({ adapter, chat, home }) {
   return adapter.hooks.formatPrompt({ visible: text || nudge, context });
 }
 
+function isNewTurn(chat, home, key) {
+  const f = path.join(home, 'activity', `${String(chat).replace(/[^a-zA-Z0-9._-]/g, '')}.turn`);
+  const h = String(key).length + ':' + [...String(key)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  try { if (fs.readFileSync(f, 'utf8') === h) return false; } catch { /* first time */ }
+  try { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); fs.writeFileSync(f, h, { mode: 0o600 }); } catch { /* best effort */ }
+  return true;
+}
+
 async function main() {
   const [mode, ...rest] = process.argv.slice(2);
   const opt = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
@@ -82,8 +90,10 @@ async function main() {
   const agentId = opt('agent') || process.env.SLOPSTREAM_AGENT || 'claude';
   const adapter = requireAdapter(agentId);
   if (mode === 'prompt') {
-    const { prompt, isChannelPush: push } = adapter.hooks.parsePrompt(j);
-    if (chat && !push) {
+    const { prompt, isChannelPush: push, turnKey } = adapter.hooks.parsePrompt(j);
+    // Some agents run this hook before EVERY model call, not only when a person types. Then the person's input is the turn: act once per new input.
+    // (Typing the same words twice in a row counts as one turn, which errs on the side of asking more, not less.)
+    if (chat && !push && (turnKey === undefined || isNewTurn(chat, home, turnKey))) {
       const now = Date.now(); writeActivity(chat, { lastPromptAt: now, lastHumanAt: now }, home);
       const out = promptOutput({ adapter, chat, home });
       if (out) { process.stdout.write(out); markSeen(chat, home); }

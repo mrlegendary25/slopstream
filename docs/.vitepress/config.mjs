@@ -31,6 +31,13 @@ export default defineConfig({
         text: 'Agents and platforms',
         items: [
           { text: 'Supported agents', link: '/agents' },
+          { text: 'Terminal client (no agent)', link: '/agents/human' },
+          { text: 'Antigravity CLI', link: '/agents/antigravity' },
+          { text: 'Cursor', link: '/agents/cursor' },
+          { text: 'OpenCode', link: '/agents/opencode' },
+          { text: 'Copilot in VS Code', link: '/agents/copilot' },
+          { text: 'Claude Desktop', link: '/agents/claude-desktop' },
+          { text: 'Writing an adapter', link: '/agents/writing-an-adapter' },
           { text: 'Codex', link: '/codex' },
           { text: 'Windows and Linux', link: '/windows' },
         ],

@@ -66,3 +66,34 @@ export const atLeast = (parts, min) => { if (!parts) return true; for (let i = 0
 // SLOPSTREAM_CLAUDE_BIN / SLOPSTREAM_CODEX_BIN: full path to the binary, for installs that are not on PATH (and for tests).
 export const binFor = (name, env = process.env) => env[`SLOPSTREAM_${name.toUpperCase().replace(/-/g, '_')}_BIN`] || name;
 export const has = (cwd, f) => fs.existsSync(path.join(cwd, f));
+
+// ---- JSON config files an adapter edits in place: keep the person's other keys, and take back only what we added ----
+export const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+// Sets obj[k1][k2]... = value, creating the file and its folders if needed. Keeps a trailing newline if the file had one (new files get one).
+export function setJsonKey(file, keys, value) {
+  const text = readText(file);
+  let obj = text === null ? {} : readJson(file);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error(`${file} is not a JSON object we can edit safely; add the slopstream entry by hand`);
+  let cur = obj;
+  for (const k of keys.slice(0, -1)) { if (!cur[k] || typeof cur[k] !== 'object' || Array.isArray(cur[k])) cur[k] = {}; cur = cur[k]; }
+  cur[keys[keys.length - 1]] = value;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(obj, null, 2) + (text === null || text.endsWith('\n') ? '\n' : ''));
+}
+// Removes obj[k1][k2]..., drops parents that became empty, and deletes the file (and its now-empty folder) if nothing is left. Returns true if something was removed.
+export function removeJsonKey(file, keys, { rmDir = true } = {}) {
+  const text = readText(file);
+  const obj = text === null ? null : readJson(file);
+  if (!obj) return false;
+  const chain = [obj]; let cur = obj;
+  for (const k of keys.slice(0, -1)) { if (!cur[k] || typeof cur[k] !== 'object') return false; cur = cur[k]; chain.push(cur); }
+  if (!(keys[keys.length - 1] in cur)) return false;
+  delete cur[keys[keys.length - 1]];
+  for (let i = chain.length - 1; i > 0; i--) if (!Object.keys(chain[i]).length) delete chain[i - 1][keys[i - 1]];
+  if (!Object.keys(obj).length) { fs.rmSync(file); if (rmDir) rmdirIfEmpty(path.dirname(file)); } else fs.writeFileSync(file, JSON.stringify(obj, null, 2) + (text.endsWith('\n') ? '\n' : ''));
+  return true;
+}
+// The MCP server entry every adapter writes: the same bridge, told which agent and chat it serves.
+export function serverEntry({ chat, agent, home, type }) {
+  return { ...(type ? { type } : {}), command: process.execPath, args: [SERVER_PATH], env: { SLOPSTREAM_CHAT: chat, SLOPSTREAM_AGENT: agent, ...home } };
+}

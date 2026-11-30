@@ -1,0 +1,11 @@
+# OpenCode: research notes
+
+- **Checked:** the docs at https://opencode.ai/docs/ (config, mcp-servers, rules, permissions, plugins, server, sdk, cli, tui), read on 2026-12-01. **OpenCode is NOT installed on the machine this adapter was written on**, so nothing here was run. The server and plugin pages were partly read through summaries.
+- **MCP config:** `opencode.json` (or `.jsonc`) in the project, `~/.config/opencode/opencode.json` globally. **The docs conflict on the shape:** the current docs say servers go under `mcp.servers` ("V2 does not place server names directly under `mcp`"), while older material and a third-party example put them directly under `mcp`. The adapter writes the V2 shape, reads both, and `doctor` flags the older one. If your OpenCode is the older version, say so and the adapter switches. An `opencode.jsonc` is never rewritten (comments).
+- **Rules:** `AGENTS.md` from the folder up; falls back to `CLAUDE.md` where no `AGENTS.md` exists (so a folder set up for Claude Code is read too).
+- **Permissions:** `permissions: [{action, resource, effect: allow|ask|deny}]`, last match wins. The docs say unmatched actions `ask` but the base policy starts with an `allow`, so MCP tools may run unasked. MCP actions are named `<server>_<tool>`. The adapter adds an explicit `ask` for `slopstream_send_message` (the exact name is unverified). Replying "always" saves an allow rule.
+- **Plugins:** `.opencode/plugins/` or `~/.config/opencode/plugins/`, no trust prompt documented. Hook names differ between the V1 docs (`tool.execute.before`, block by throwing) and V2 (a hook may change a permission `effect` to `ask`). A GitHub issue says subagent tool calls bypass `tool.execute.before`. **No plugin is installed** and `guard` is `null`.
+- **Push into a running session:** `POST /api/session/{id}/prompt` exists on the local server, but its bind address and credentials are not documented, so it is not used.
+- **Headless:** `opencode run "<prompt>"`; no read-only flag or JSON mode is documented, so `responder: false`.
+- **Version:** `opencode --version` (assumed; undocumented on the pages read).
+- **Windows:** config in `%ProgramData%\opencode`; path matching is case-insensitive.
