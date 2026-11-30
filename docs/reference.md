@@ -14,7 +14,9 @@ Commands marked 🔒 need a real terminal: an agent can't run them. Commands mar
 | `slopstream links` | Your links, and who's online in each |
 | `slopstream unlink <chat>` | Leave a link; it dissolves once fewer than 2 people remain |
 | `slopstream pause <chat>` / `resume <chat>` | Stop or restart a folder's session connecting, without unlinking |
-| `slopstream init <chat> [--agent claude\|codex]` | Re-wire a project folder (`.mcp.json` and `CLAUDE.md`, or `.codex/config.toml` and `AGENTS.md`). `link` and `join` do this for you |
+| `slopstream init <chat> [--agent <id>]` | Wire a project folder up for an agent through its adapter (Claude Code: `.mcp.json`, `CLAUDE.md` and hooks; Codex: `.codex/config.toml` and `AGENTS.md`). `link` and `join` do this for you. Experimental agents print a warning |
+| `slopstream uninit [--agent <id>]` | The reverse of `init`: removes exactly what `init` wrote in this folder. Your own text in `CLAUDE.md` or `AGENTS.md` and your other MCP servers stay |
+| `slopstream agents [--json]` | Which agents Slopstream supports, what is installed on this machine, and each one's level, inbound path, approval, guard and automatic answers. See [Supported agents](./agents) |
 | `slopstream block <user>` / `unblock <user>` / `blocks` | End every link with someone and stop them reaching you; undo; list |
 | `slopstream report <user> [what happened]` | Tell the relay's operator about someone (never sends message text) |
 | `slopstream history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]` | What you sent and received (local, with text); `--relay` shows what the relay knows (no text); `--clear` deletes the local log |
@@ -51,7 +53,7 @@ Bridge and CLI (environment variables):
 | `SLOPSTREAM_HOME` | `~/.slopstream` | Where your login and local log live |
 | `SLOPSTREAM_RELAY` | the hosted relay | Relay used for a new login |
 | `SLOPSTREAM_CHAT` | the folder's name | Which chat label a session is. `init` sets it |
-| `SLOPSTREAM_AGENT` | `claude` | `claude` (push via channel), `codex` (push via `codex queue`), or `generic` (inbox only). `init` sets it |
+| `SLOPSTREAM_AGENT` | `claude` | An adapter id: `claude` (push via channel), `codex` (push via `codex queue`), or `generic` (inbox only). An unknown id is a fatal error listing the valid ones. `init` sets it |
 | `SLOPSTREAM_GATE` | `off` for Claude, `native` otherwise | `native`: the bridge asks you with a desktop pop-up before sending or showing a message |
 | `SLOPSTREAM_GATE_CMD` | none | Your own approver command (JSON on stdin, exit 0 = approve). For Linux, or tests |
 | `SLOPSTREAM_PWSH` | `powershell.exe` | Windows: which PowerShell shows the pop-up, e.g. `pwsh.exe` |

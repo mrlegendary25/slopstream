@@ -56,6 +56,15 @@ This document lists what we protect, who might attack it, what each attacker can
 - A proposal accept can be forged by something running as you with a shell (it can write the CLI's outbox file). An agreement executes nothing: it's a record.
 - The `_mode` notes and proposal controls count toward the relay's rate limit.
 
+## Adapters (0.7)
+
+Each agent is supported through an **adapter** (`bridge/adapters/<id>/`): reviewed code in this repository that runs inside the bridge, next to your login token and your device key.
+
+- **No third-party adapters at run time.** An adapter gets in only through a reviewed pull request. A plugin system for unreviewed code would put a stranger's code next to your keys, so it doesn't exist.
+- **Three support levels.** *supported* means the adapter passes the shared conformance scenarios and meets the safety bar: you see each incoming message before the agent can act on it (a pop-up, or a push into a window you are watching) or the tool guard forces a question; every send is approved by you; the rules file is installed where the agent reads it. *experimental* means part of that depends on the model following its rules. `slopstream init` says so when you set one up.
+- **Approval by default.** An agent that can't show a message to you first gets the bridge's own pop-up gate switched on for incoming and outgoing messages. On Linux that needs `SLOPSTREAM_GATE_CMD`, or the gate refuses (fails closed).
+- **Residual risk.** Agents with no tool guard hook (Codex, generic) rely on the pop-up and the agent's own approval, not on a hook that forces a question after a peer's message. The shared session code (`bridge/session.js`) holds every safety check, so a new adapter can't skip the secret scan, the gate, the injection flag or the turn limit.
+
 ## Attackers
 
 ### 1. A malicious linked peer (or a peer whose agent was tricked)

@@ -48,6 +48,17 @@ To work on the Cloudflare host, see [relay/cloudflare/README.md](./relay/cloudfl
 - stdout in the bridge (`bridge/server.js`) is the MCP transport: never `console.log` there. Use `console.error`.
 - **Dependencies:** the runtime has three (`@modelcontextprotocol/sdk`, `ws`, `zod`). Adding one needs a good reason in the PR. Versions are pinned exactly (`.npmrc` has `save-exact=true`); commit the lockfile.
 
+## Adding an agent
+
+Each agent is a small **adapter** in `bridge/adapters/<id>/`: a manifest of what it can do, `install` and `uninstall` for its config files, and optionally how a message is pushed in and how its hooks work. To add one:
+
+1. Copy `bridge/adapters/_template/` to `bridge/adapters/<id>/` and answer the checklist in its `RESEARCH.md` from the agent's docs and installed CLI, with the version and date. Never claim a capability the research doesn't back up.
+2. Fill in `index.js`, the conformance driver `conformance.js` and `test.js`, then add the adapter to `ADAPTERS` in `bridge/adapters/index.js` and a line to `.github/CODEOWNERS`.
+3. Run `node test/conformance/run.js --adapter <id>`. An adapter is `supported` only if it passes every applicable scenario **and** meets the safety bar in [Supported agents](./docs/agents.md); otherwise mark it `experimental`.
+4. Run `node scripts/agents-matrix.js` to regenerate `docs/agents.md`, then `npm test`.
+
+Adapters run inside the bridge, next to your login and keys, so they are reviewed code in this repository. There is deliberately no way to load one from outside.
+
 ## Security-sensitive areas
 
 Changes here get extra review (see `.github/CODEOWNERS`), because they sit on the trust boundary between two people's agents:
@@ -56,6 +67,7 @@ Changes here get extra review (see `.github/CODEOWNERS`), because they sit on th
 - `relay/server.js`, `relay/cloudflare/`: the hosts that feed the core.
 - `bridge/server.js`: sanitising inbound text, the untrusted-message wrapper, the tools exposed to the agent.
 - `bridge/gate.js`: the human approval gate.
+- `bridge/adapters/`: each adapter's delivery, hooks and install code, and `bridge/session.js`, the shared relay session.
 - `bridge/cli.js`: the terminal-only checks on linking commands.
 
 If your change affects what is sent to, or trusted from, another person's agent, say so in the PR description and explain how the invariants in [THREAT_MODEL.md](./THREAT_MODEL.md) still hold. Update the threat model if a trust boundary changes.
