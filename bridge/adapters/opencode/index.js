@@ -45,7 +45,7 @@ export default {
   homepage: 'https://opencode.ai',
   manifest: {
     level: 'experimental',
-    testedVersion: null,
+    testedVersion: '2.4.3', // hands-on, macOS, 2026-12-01: inbound, outbound and the ask rule (see RESEARCH.md)
     minVersion: null,
     inbound: ['inbox', 'notify'],
     approval: 'native',

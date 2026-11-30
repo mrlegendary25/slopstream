@@ -1,10 +1,14 @@
 // Antigravity CLI (`agy`), Google's terminal agent that replaced Gemini CLI. Written from the docs; NOT yet tested with a real install (see RESEARCH.md).
 // Inbound: an approved message waits in the inbox, and a PreInvocation hook tells the agent at its next turn that messages are waiting.
 // Guard: a PreToolUse hook answers {"decision":"ask"} after a peer's message, so the agent has to ask you before any tool call.
+import os from 'node:os';
 import path from 'node:path';
 import { HOOK_PATH, START, END, shq, upsertBlock, removeBlock, serverEntry, setJsonKey, removeJsonKey, readJson, ver, atLeast, has, rmdirIfEmpty } from '../util.js';
 
+// The installer puts agy in ~/.local/bin, which is often not on PATH in a non-login shell, so look there too.
 const BIN = (env) => env.SLOPSTREAM_ANTIGRAVITY_BIN || 'agy';
+const FALLBACK = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'agy.exe' : 'agy');
+const findAgy = (env, run) => ver(BIN(env), run) || (env.SLOPSTREAM_ANTIGRAVITY_BIN ? null : ver(FALLBACK, run));
 const HOOK_NAME = 'slopstream';
 const RULES_BLOCK = `${START}
 ## slopstream (linked chat with one or more friends' agents)
@@ -39,7 +43,7 @@ export default {
   },
 
   detect({ run, env = process.env, cwd = process.cwd() }) {
-    return { version: ver(BIN(env), run), folderHint: has(cwd, '.agents') };
+    return { version: findAgy(env, run), folderHint: has(cwd, '.agents') };
   },
 
   install({ chat, cwd, home }) {
@@ -76,7 +80,7 @@ export default {
     out.push(folder?.hooks
       ? { id: 'hooks', ok: true, msg: 'the Antigravity tool guard and next-turn hooks are installed' }
       : { id: 'hooks', ok: false, msg: "the tool guard hooks are not installed in this folder (.agents/hooks.json), so a peer's message isn't stopped from leading to a tool call", fix: `slopstream init ${chat || '<chat>'} --agent antigravity` });
-    const v = ver(BIN(env));
+    const v = findAgy(env);
     out.push(v ? { id: 'antigravity', ok: true, msg: `Antigravity CLI ${v.text}` } : { id: 'antigravity', ok: false, msg: 'Antigravity CLI (agy) was not found on this machine', fix: 'Install it: https://antigravity.google/docs/install' });
     return out;
   },

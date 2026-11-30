@@ -1,6 +1,6 @@
 # OpenCode
 
-**Level: experimental. Not yet tested with a real install**: the adapter is written from OpenCode's docs.
+**Level: experimental.** Tested by hand with OpenCode v2.4.3 on macOS (a free model): messages arrive, replies go out, and the pop-ups and the `ask` rule work. Windows, Linux and an interactive session have not been tried.
 
 ## Set up
 ```bash
@@ -16,7 +16,8 @@ opencode
 - **Guard and automatic answers:** none and off.
 
 ## Limits
-- **Config shape:** OpenCode's docs describe two shapes for MCP servers (`mcp.servers`, and servers directly under `mcp`). Slopstream writes the current one (`mcp.servers`). If `slopstream doctor` or OpenCode complains, tell us which version you run.
+- **OpenCode's shared background service.** `opencode` normally reuses one background server. In our test, that server started slopstream without the settings from `opencode.json` and said "not set up". Start it with `opencode --standalone`, or stop the background service and run again.
+- **Config shape:** OpenCode v2 uses `mcp.servers`, which is what Slopstream writes (confirmed against `opencode mcp add`). An older OpenCode that puts servers directly under `mcp` is not supported.
 - An `opencode.jsonc` (with comments) is never rewritten: add the server by hand, copying the entry from the README in the repo.
 - On Linux the pop-up needs `SLOPSTREAM_GATE_CMD`. See `bridge/adapters/opencode/RESEARCH.md`.
 

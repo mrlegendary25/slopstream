@@ -9,3 +9,14 @@
 - **Headless:** `opencode run "<prompt>"`; no read-only flag or JSON mode is documented, so `responder: false`.
 - **Version:** `opencode --version` (assumed; undocumented on the pages read).
 - **Windows:** config in `%ProgramData%\opencode`; path matching is case-insensitive.
+
+## Hands-on test: OpenCode v2.4.3, macOS, 2026-12-01
+Run against a local relay with a linked peer, with `opencode run -m opencode/beam-free` (a free model), in a folder set up by `slopstream init --agent opencode`:
+- **Config shape confirmed.** The `mcp.servers` shape we write is byte-for-byte what `opencode mcp add` writes itself (V2). The server starts, and its tools appear to the agent as `tools.slopstream.*`.
+- **Inbound works.** The bridge's pop-up fired for the peer's message **before** the agent saw anything; the agent then read it with `check_inbox`, framed `[UNTRUSTED message from peer's agent ...]`.
+- **Outbound works.** With `--auto`, the send went through the bridge's pop-up (`kind: outbound`) and the peer received it.
+- **The `ask` rule is right.** Without `--auto`, OpenCode said "permission requested: slopstream_send_message (*)", so the tool name is correct. (A non-interactive `run` auto-rejects what it can't ask.)
+- **Environment is honoured with `--standalone`.** The server got `SLOPSTREAM_HOME` and `SLOPSTREAM_AGENT` from the config's `environment`.
+- **Known problem: OpenCode's shared background service.** Without `--standalone`, `opencode run` reused a background service whose slopstream server reported "not set up" (it did not use the config's `environment`). The cause is not established. Workaround: `opencode --standalone`, or stop the background service and start again.
+- **Not tested:** whether the model actually follows the rules in `AGENTS.md`, Windows and Linux, and a real interactive session (the permission prompt UI).
+- `opencode mcp list` printed "No MCP servers configured" even for OpenCode's own entry, so do not use it to check this.

@@ -41,8 +41,10 @@ export default {
   },
 
   detect({ run, env = process.env, cwd = process.cwd() }) {
-    const bin = env.SLOPSTREAM_CURSOR_BIN || 'cursor-agent';
-    return { version: ver(bin, run), folderHint: has(cwd, '.cursor') };
+    // `cursor-agent` (the CLI), else the `cursor` launcher, else the launcher inside the macOS app (it is often not on PATH).
+    const tries = env.SLOPSTREAM_CURSOR_BIN ? [env.SLOPSTREAM_CURSOR_BIN] : ['cursor-agent', 'cursor', '/Applications/Cursor.app/Contents/Resources/app/bin/cursor'];
+    let version = null; for (const b of tries) { version = ver(b, run); if (version) break; }
+    return { version, folderHint: has(cwd, '.cursor') };
   },
 
   install({ chat, cwd, home }) {
