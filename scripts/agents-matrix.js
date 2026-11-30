@@ -63,7 +63,7 @@ Adapters are reviewed code that ships inside the one \`slopstream\` package. The
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const out = render();
   if (process.argv.includes('--check')) {
-    const have = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : '';
+    const have = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n') : ''; // Windows checks files out with CRLF
     if (have !== out) { console.error('docs/agents.md is out of date: run node scripts/agents-matrix.js'); process.exit(1); }
     console.log('docs/agents.md is up to date');
   } else { fs.writeFileSync(OUT, out); console.log('wrote docs/agents.md'); }
