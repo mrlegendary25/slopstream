@@ -10,7 +10,7 @@ The relay keeps only what it needs to route messages and keep you safe. It does 
 |---|---|---|
 | `account:` | Your username, GitHub id and login, when the account was made, when your GitHub account was made, when you last logged in. | You delete your account; or 365 days with no devices, no links and no login. |
 | `gh:` | A pointer from your GitHub id to your username. | With the account. |
-| `device:` | One entry per logged-in machine: a label, when it was created and last seen, and a SHA-256 hash of its token (never the token). | You log out or revoke it; unused for 180 days; or you delete your account. |
+| `device:` | One entry per logged-in machine: a label, when it was created and last seen, the slopstream version it last connected with, and a SHA-256 hash of its token (never the token). | You log out or revoke it; unused for 180 days; or you delete your account. |
 | `invite:` | An open invite: who made it, for which chat, who asked to join, and (for a directed invite) who it is for. | It is used, denied, cancelled or expires (24 hours); or you delete your account. |
 | `devauth:` | A login in progress (the GitHub device code, until you finish). | Login finishes or expires (about 15 minutes). |
 | `oauth:` | A browser sign-in in progress (a random state value). | Used once, or after 10 minutes. |

@@ -2,6 +2,14 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Operator account list (`GET /v1/admin/accounts`, behind `ADMIN_TOKEN`), version counts in `/v1/stats`, and readable `admin.js --remote stats|accounts` tables (also on a stopped relay's data folder).
+
+### Changed
+- The relay records the slopstream version each device last connected with. `PRIVACY.md` now says what the operator can see.
+
 ## [0.6.0] - 2026-11-29
 
 Your agent can answer simple questions by itself, safely. Humans still approve decisions, and nothing asks your agent to act without you.

@@ -833,5 +833,74 @@ function world(env = {}, kv2 = newKv()) {
   check('/v1/info reports requireE2E true when set', info.requireE2E === true);
 }
 
+// ---- Phase 2.5: device versions and /v1/stats versions ----
+{
+  const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
+  let t = T0;
+  const kvV = new MemKV();
+  const mk = (n, id, tok, extra = {}) => { kvV.put('account:' + n, { name: n, ghId: id, ghLogin: 'gh-' + n, createdAt: T0 - 86400000 * 40 }); kvV.put('device:' + sha(tok), { id: 'devid-' + n + tok, user: n, label: 'laptop-of-' + n, createdAt: T0 - 86400000 * 40, lastSeenAt: T0 - 5000, ...extra }); };
+  mk('vera', 1, 'sst_v1'); mk('wade', 2, 'sst_w1');
+  const coreV = new RelayCore({ kv: kvV, config: configFromEnv({}), now: () => t });
+  const hi = (u, tok, cv) => { const c = new FakeConn(); coreV.openConn(c, { ip: '1.1.1.1' }); coreV.onMessage(c, JSON.stringify({ t: 'hello', v: 3, user: u, token: tok, ...(cv ? { clientVersion: cv } : {}) })); return c; };
+  const dkey = (tok) => 'device:' + sha(tok);
+  hi('vera', 'sst_v1', '0.6.0');
+  check('hello stores clientVersion on the device', kvV.get(dkey('sst_v1')).clientVersion === '0.6.0');
+  const seen = kvV.get(dkey('sst_v1')).lastSeenAt;
+  t += 60000; hi('vera', 'sst_v1', '0.6.0');
+  check('same version within the hour is not rewritten', kvV.get(dkey('sst_v1')).lastSeenAt === seen);
+  hi('vera', 'sst_v1', '0.7.0');
+  check('a version change is written even within the hour', kvV.get(dkey('sst_v1')).clientVersion === '0.7.0' && kvV.get(dkey('sst_v1')).lastSeenAt === t);
+
+  // windows: wade 0.6.0 (seen now-ish), extra devices for vera and others
+  kvV.put(dkey('sst_w1'), { ...kvV.get(dkey('sst_w1')), clientVersion: '0.6.0', lastSeenAt: t - 86400000 });
+  mk('xena', 3, 'sst_x1', { clientVersion: '0.6.0', lastSeenAt: t - 2 * 86400000 });
+  mk('xena', 3, 'sst_x2', { clientVersion: '0.6.0', lastSeenAt: t - 3 * 86400000 });
+  mk('yuri', 4, 'sst_y1', { clientVersion: '0.5.0', lastSeenAt: t - 20 * 86400000 });
+  mk('zed', 5, 'sst_z1', { clientVersion: '0.4.0', lastSeenAt: t - 60 * 86400000 });
+  mk('quin', 6, 'sst_q1', { lastSeenAt: t - 86400000 });
+  mk('quin', 6, 'sst_q2', { lastSeenAt: t - 20 * 86400000 });
+  const rep = statsReport(kvV, t);
+  const find = (arr, v) => arr.find(x => x.version === v);
+  check('stats versions: counts devices and people per version in 7 and 30 days',
+    find(rep.versions.last7d, '0.6.0')?.devices === 3 && find(rep.versions.last7d, '0.6.0')?.people === 2 && find(rep.versions.last7d, '0.7.0')?.people === 1 && !find(rep.versions.last7d, '0.5.0') && find(rep.versions.last30d, '0.5.0')?.people === 1 && rep.versions.last7d[0].version === '0.7.0', JSON.stringify(rep.versions));
+  check('stats versions: devices with no version are unknown, old devices fall out of the window', rep.versions.unknown7d === 1 && !find(rep.versions.last30d, '0.4.0') && rep.versions.last7d.length === 2, JSON.stringify(rep.versions));
+  const flat = JSON.stringify(rep);
+  check('stats report contains no username, GitHub login, device label or device id', !/vera|wade|xena|yuri|zed|quin|gh-|laptop-of|devid-/.test(flat), flat);
+}
+
+// ---- Phase 2.5: /v1/admin/accounts ----
+{
+  const T0 = Date.UTC(2026, 10, 30, 12, 0, 0), D = 86400000;
+  const kvQ = new MemKV({ users: { legacy_lou: sha('ll') } });
+  const mkA = (n, id, extra = {}) => kvQ.put('account:' + n, { name: n, ghId: id, ghLogin: 'login-' + n, createdAt: T0 - 40 * D, lastActiveAt: T0 - 40 * D, ...extra });
+  const mkD = (n, tag, extra = {}) => kvQ.put('device:' + sha('tokenfor' + tag), { id: 'DEVID-' + tag, user: n, label: 'LABEL-' + tag, createdAt: T0 - 40 * D, lastSeenAt: T0 - 40 * D, ...extra });
+  mkA('amy', 111111, { lastActiveAt: T0 - 3 * D, firstMsgAt: T0 - 30 * D });
+  mkD('amy', 'a1', { lastSeenAt: T0 - 2 * 3600000, clientVersion: '0.6.0' });
+  mkD('amy', 'a2', { lastSeenAt: T0 - 10 * D, clientVersion: '0.5.0' });
+  mkA('ben', 222222, { lastActiveAt: T0 - 15 * D });
+  mkD('ben', 'b1', { lastSeenAt: T0 - 3 * D, clientVersion: '0.5.0' });
+  mkA('cat', 333333, { lastActiveAt: T0 - 60 * D });
+  kvQ.put('suspended:cat', { at: T0 });
+  kvQ.put('links', [
+    { id: 'LINKID-SECRET-1', members: [{ user: 'amy', chat: 'CHATLABEL-1' }, { user: 'ben', chat: 'CHATLABEL-2' }], createdAt: 1 },
+    { id: 'LINKID-SECRET-2', members: [{ user: 'amy', chat: 'CHATLABEL-3' }, { user: 'legacy_lou', chat: 'CHATLABEL-4' }], createdAt: 1 },
+  ]);
+  const coreQ = new RelayCore({ kv: kvQ, config: configFromEnv({ ADMIN_TOKEN: 'adm' }), now: () => T0 });
+  const coreQoff = new RelayCore({ kv: new MemKV(), config: configFromEnv({}), now: () => T0 });
+  const get = (c, path, query = '', headers = { authorization: 'Bearer adm' }) => c.handleHttp({ method: 'GET', path, query, headers, body: '', ip: '8.8.8.8' });
+  check('accounts: 404 when ADMIN_TOKEN is unset, 401 with a wrong token', (await get(coreQoff, '/v1/admin/accounts')).status === 404 && (await get(coreQ, '/v1/admin/accounts', '', { authorization: 'Bearer no' })).status === 401);
+  const r = await get(coreQ, '/v1/admin/accounts');
+  const body = JSON.parse(r.body);
+  const amy = body.accounts.find(a => a.user === 'amy'), ben = body.accounts.find(a => a.user === 'ben');
+  check('accounts: rows have the right counts, version and lastSeenAt',
+    r.status === 200 && amy.devices === 2 && amy.links === 2 && amy.version === '0.6.0' && amy.lastSeenAt === T0 - 2 * 3600000 && amy.github === 'login-amy' && amy.firstMessageAt === T0 - 30 * D && ben.firstMessageAt === null && ben.lastSeenAt === T0 - 3 * D && ben.links === 1, r.body);
+  check('accounts: sorted by last seen, limit applies, summary counts',
+    body.accounts.map(a => a.user).join() === 'amy,ben,cat,legacy_lou' && body.summary.total === 4 && body.summary.active7d === 2 && body.summary.active30d === 2 && body.summary.suspended === 1 &&
+    JSON.parse((await get(coreQ, '/v1/admin/accounts', 'limit=1')).body).accounts.length === 1 && body.accounts.find(a => a.user === 'cat').suspended === true, r.body);
+  const lou = body.accounts.find(a => a.user === 'legacy_lou');
+  check('accounts: legacy token users listed with kind token', lou.kind === 'token' && lou.github === null && lou.createdAt === null && lou.version === null && lou.links === 1 && lou.lastSeenAt === null);
+  check('accounts: output never contains device labels, device ids, token hashes, chat labels or ghId', !/LABEL|DEVID|CHATLABEL|LINKID|111111|222222|333333|tokenfor/.test(r.body) && !new RegExp(sha('tokenfor' + 'a1')).test(r.body) && !new RegExp(sha('ll')).test(r.body), r.body);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

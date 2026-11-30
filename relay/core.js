@@ -109,7 +109,58 @@ export function statsReport(kv, now = Date.now()) {
     row.activeLinks = (v.active || []).length;
     return row;
   });
-  return { days: out, wal: wal.size, activation7d: act };
+  return { days: out, wal: wal.size, activation7d: act, versions: versionCounts(kv, now) };
+}
+
+// Which slopstream versions the devices last connected with, computed at report time from `device:` records (nothing is stored in `stats:`).
+// Output is counts only. Legacy token users have no device records, so they are not in these numbers.
+function versionCounts(kv, now) {
+  const windows = { last7d: 7, last30d: 30 };
+  const res = {}; let unknown7d = 0;
+  for (const [name, d] of Object.entries(windows)) {
+    const by = new Map();
+    for (const [, dev] of kv.list('device:')) {
+      if (!(dev.lastSeenAt >= now - d * 86400000)) continue;
+      if (!dev.clientVersion) { if (name === 'last7d') unknown7d++; continue; }
+      let e = by.get(dev.clientVersion); if (!e) by.set(dev.clientVersion, e = { devices: 0, users: new Set() });
+      e.devices++; e.users.add(dev.user);
+    }
+    res[name] = [...by].map(([version, e]) => ({ version, devices: e.devices, people: e.users.size }))
+      .sort((a, b) => (verLess(a.version, b.version) ? 1 : verLess(b.version, a.version) ? -1 : 0));
+  }
+  return { ...res, unknown7d };
+}
+
+// Operator account list: one row per person. Shared by GET /v1/admin/accounts and `admin.js accounts` so the logic exists once.
+// Built in one pass over device:, links, account: and users. Never carries device labels or ids, token hashes, chat labels, link ids, ghId or message content.
+export function accountsReport(kv, now = Date.now(), limit = 500) {
+  const lim = Math.min(Math.max(Math.floor(Number(limit)) || 500, 1), 2000);
+  const devs = new Map(); // user -> { n, seen, version }
+  for (const [, d] of kv.list('device:')) {
+    const e = devs.get(d.user) || { n: 0, seen: 0, version: null };
+    e.n++;
+    if ((d.lastSeenAt || 0) >= e.seen) { e.seen = d.lastSeenAt || 0; e.version = d.clientVersion || null; }
+    devs.set(d.user, e);
+  }
+  const linkCount = new Map();
+  for (const l of kv.get('links') || []) for (const u of new Set(l.members.map(m => m.user))) linkCount.set(u, (linkCount.get(u) || 0) + 1);
+  const suspended = new Set(kv.list('suspended:').map(([k]) => k.slice('suspended:'.length)));
+  const rows = [];
+  const seenNames = new Set();
+  for (const [, a] of kv.list('account:')) {
+    seenNames.add(a.name);
+    const d = devs.get(a.name);
+    const last = Math.max(a.lastActiveAt || 0, d ? d.seen : 0) || null;
+    rows.push({ user: a.name, github: a.ghLogin || null, kind: 'github', createdAt: a.createdAt || null, lastSeenAt: last, devices: d ? d.n : 0, links: linkCount.get(a.name) || 0, firstMessageAt: a.firstMsgAt || null, version: d ? d.version : null, suspended: suspended.has(a.name) });
+  }
+  for (const name of Object.keys(kv.get('users') || {})) {
+    if (seenNames.has(name)) continue;
+    rows.push({ user: name, github: null, kind: 'token', createdAt: null, lastSeenAt: null, devices: 0, links: linkCount.get(name) || 0, firstMessageAt: null, version: null, suspended: suspended.has(name) });
+  }
+  rows.sort((x, y) => (y.lastSeenAt || -1) - (x.lastSeenAt || -1));
+  const within = (r, days) => r.lastSeenAt !== null && r.lastSeenAt >= now - days * 86400000;
+  const summary = { total: rows.length, active7d: rows.filter(r => within(r, 7)).length, active30d: rows.filter(r => within(r, 30)).length, suspended: rows.filter(r => r.suspended).length };
+  return { summary, accounts: rows.slice(0, lim) };
 }
 
 export class RelayCore {
@@ -510,6 +561,10 @@ export class RelayCore {
       const reports = this.kv.list('report:').map(([, r]) => r).sort((x, y) => y.at - x.at).slice(0, 200);
       return json(200, { reports });
     }
+    if (method === 'GET' && path === '/v1/admin/accounts') {
+      const lim = new URLSearchParams(req.query || '').get('limit');
+      return json(200, accountsReport(this.kv, now, lim === null ? 500 : lim));
+    }
     if (method === 'POST' && (path === '/v1/admin/suspend' || path === '/v1/admin/unsuspend')) {
       let body = {}; try { body = JSON.parse(req.body || '{}'); } catch { return json(400, { status: 'error', code: 'bad_json' }); }
       const user = String(body.user || '');
@@ -688,8 +743,9 @@ export class RelayCore {
       const dev = this.kv.get('device:' + given);
       if (!dev || (user && user !== dev.user)) return fail();
       meta.user = dev.user; meta.deviceId = dev.id;
-      if (now - dev.lastSeenAt > 3600000) { // throttled: no write per connect
-        dev.lastSeenAt = now; this.kv.put('device:' + given, dev);
+      const cv = /^\d+\.\d+\.\d+/.test(String(m.clientVersion || '')) && String(m.clientVersion).length <= 20 ? String(m.clientVersion) : '0.0.0';
+      if (now - dev.lastSeenAt > 3600000 || dev.clientVersion !== cv) { // throttled: one write an hour per device, plus one per upgrade
+        dev.lastSeenAt = now; dev.clientVersion = cv; this.kv.put('device:' + given, dev);
         const acc = this.kv.get('account:' + dev.user); if (acc) { acc.lastActiveAt = now; this.kv.put('account:' + dev.user, acc); }
       }
     } else {
