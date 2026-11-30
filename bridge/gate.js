@@ -160,18 +160,35 @@ export function makeGate({ mode = 'off', cmd = '', timeoutSec = 120 } = {}) {
   };
 }
 
-// Best-effort, non-blocking macOS notification (used only when the gate is off and the agent has no push).
-// Set SLOPSTREAM_NOTIFY=off to silence these entirely (tests always do this; a real user can too).
-export function notify(title, text) {
-  if (process.env.SLOPSTREAM_NOTIFY === 'off') return;
-  if (process.platform !== 'darwin') {
-    // No desktop toast outside macOS yet, but the bridge's stderr is visible in the agent's logs,
-    // so the message is not simply lost.
-    try { process.stderr.write(`[slopstream] ${clean(title)}: ${shorten(text).slice(0, 200)}\n`); } catch { /* ignore */ }
-    return;
-  }
+// A Windows toast through a FIXED PowerShell script. The title and body reach it as environment variables and are set as text nodes, never spliced
+// into the script source, so a hostile message can't inject script code (the same rule as the gate dialog above).
+export const TOAST_SCRIPT = [
+  "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null",
+  "$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)",
+  "$t = $xml.GetElementsByTagName('text')",
+  "$t.Item(0).AppendChild($xml.CreateTextNode($env:SLOPSTREAM_NOTIFY_TITLE)) | Out-Null",
+  "$t.Item(1).AppendChild($xml.CreateTextNode($env:SLOPSTREAM_NOTIFY_TEXT)) | Out-Null",
+  "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)",
+  "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Slopstream').Show($toast)",
+].join('; ');
+
+// Best-effort, non-blocking desktop notification (used when the agent has no push UI). macOS: osascript. Windows: a toast. Linux: notify-send.
+// Anything that fails falls back to one line on stderr, which the agent's logs show, so the message is not simply lost.
+// Set SLOPSTREAM_NOTIFY=off to silence these entirely (tests always do this; a real user can too). `opts` exists so tests can fake the platform and the spawner.
+export function notify(title, text, { platform = process.platform, spawnFn = spawn, env = process.env } = {}) {
+  if (env.SLOPSTREAM_NOTIFY === 'off') return;
+  const fallback = () => { try { process.stderr.write(`[slopstream] ${clean(title)}: ${shorten(text).slice(0, 200)}\n`); } catch { /* ignore */ } };
+  const shown = shorten(text).slice(0, 200), head = clean(title);
   try {
-    const p = spawn('osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title (item 2 of argv)', '-e', 'end run', shorten(text).slice(0, 200), clean(title)], { stdio: 'ignore' });
-    p.on('error', () => {});
-  } catch { /* never break the bridge over a notification */ }
+    let p;
+    if (platform === 'darwin') {
+      p = spawnFn('osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title (item 2 of argv)', '-e', 'end run', shown, head], { stdio: 'ignore' });
+    } else if (platform === 'win32') {
+      p = spawnFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', TOAST_SCRIPT], { stdio: 'ignore', windowsHide: true, env: { ...env, SLOPSTREAM_NOTIFY_TITLE: head, SLOPSTREAM_NOTIFY_TEXT: shown } });
+    } else if (platform === 'linux') {
+      p = spawnFn('notify-send', ['--app-name=Slopstream', '--', head, shown], { stdio: 'ignore' }); // an argv array, no shell; `--` so a title can't be read as an option
+    } else return fallback();
+    p.on('error', fallback);
+    if (platform !== 'darwin') p.on('close', (code) => { if (code) fallback(); });
+  } catch { fallback(); }
 }

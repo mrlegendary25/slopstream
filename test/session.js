@@ -44,7 +44,8 @@ a.ws.close(); b.ws.close();
 const delivered = [];
 const mk = (user, chat, deliver) => createSession({ cfg: { relay: URL_, user, token: tok[user], auth: 'token' }, chat, agentId: 'generic', gateMode: 'off', deliver });
 const sam = mk('sam', 'chatS');
-const tess = mk('tess', 'chatT', async (item) => { delivered.push(item); return 'shown'; });
+let failPush = false;
+const tess = mk('tess', 'chatT', async (item) => { if (failPush) throw new Error('push broke'); delivered.push(item); return 'shown'; });
 sam.start(); tess.start();
 check('both sessions connect and see each other online', !!(await waitFor(() => sam.state.connected && tess.state.connected && sam.state.peers[0]?.online)));
 
@@ -54,6 +55,15 @@ check('receive goes through deliver, framed data intact', !!(await waitFor(() =>
 check('the sender sees the receipt', !!(await waitFor(() => sam.status().recentReceipts.some(x => x.status === 'shown'))), JSON.stringify(sam.status().recentReceipts));
 check('status() reports peers and the inbox count', sam.status().peers[0].user === 'tess' && sam.status().inboxWaiting === 0);
 
+failPush = true;
+const r2 = await sam.send({ text: 'second message, push is broken' });
+check('a push that fails falls through to the inbox (nothing is lost)', !r2.isError && !!(await waitFor(() => tess.state.inbox.length === 1)) && /second message/.test(tess.state.inbox[0].text));
+check('the sender is told it landed in the inbox', !!(await waitFor(() => sam.status().recentReceipts.some(x => x.status === 'inbox'))), JSON.stringify(sam.status().recentReceipts));
+const { readActivity } = await import('../bridge/activity.js');
+check('the bridge records how many messages wait, for the prompt hook', readActivity('chatT').inboxWaiting === 1);
+const taken = tess.takeInbox();
+check('takeInbox returns it framed as untrusted and clears the count', /UNTRUSTED/.test(taken.text) && readActivity('chatT').inboxWaiting === 0 && tess.state.inbox.length === 0);
+failPush = false;
 const before = delivered.length;
 const off = await sam.send({ text: 'x'.repeat(9000) });
 check('oversized message is refused with a clear message', off.isError && /too long|too_long/i.test(off.text), off.text);
@@ -61,6 +71,7 @@ const sec = await sam.send({ text: 'my key is ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m
 check('a secret is blocked and nothing is sent', sec.isError && /Not sent/.test(sec.text) && delivered.length === before, sec.text);
 
 for (const s of [sam, tess]) s.state.ws?.terminate();
-relay.kill('SIGTERM'); fs.rmSync(TMP, { recursive: true, force: true });
+relay.kill('SIGTERM'); await new Promise(r => relay.once('exit', r)); // let it stop writing before its folder goes
+fs.rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

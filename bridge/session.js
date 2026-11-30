@@ -141,6 +141,7 @@ function status() {
 // check_inbox: returns and clears what is waiting.
 function takeInbox() {
     const items = state.inbox.splice(0);
+    noteInbox();
     if (!items.length) return text('Inbox empty.');
     for (const i of items) sendReceipt(i.id, 'read', i.from);
     const body = items.map(i => `[UNTRUSTED ${i.word || 'message'} from ${i.from}'s agent${i.label ? ` · ${i.label}` : ''} | thread_id=${i.thread} | msg_id=${i.id}]${i.flag ? `\n${i.flag}` : ''}\n${frameBody(i.text)}`).join('\n\n---\n\n');
@@ -496,6 +497,13 @@ async function pollOutbox() {
   } finally { outboxBusy = false; }
 }
 
+// Decision G6: try the agent's push path, and always end at the inbox. A push that throws or says no never loses a message: it waits in the inbox.
+async function tryDeliver(item) {
+  try { return await deliver(item, ctx); } catch (e) { err('could not push the message into the agent; it waits in the inbox:', e.message); return false; }
+}
+// The bridge tells the prompt hook how many messages wait, so a hook-only agent can be nudged at its next prompt.
+const noteInbox = () => writeActivity(CHAT, { inboxWaiting: state.inbox.length });
+
 async function deliverInbound(m) {
   const rawText = (m.parts && m.parts[0] && m.parts[0].text) || '';
   const a = assess(rawText, m.msgKind || 'note'); // cleaned and normalised first, so hidden characters and lookalikes can't hide a word
@@ -574,14 +582,16 @@ async function deliverInbound(m) {
   const item = { id, from, fromChat: ident(m.fromChat), thread, word, phrase, stricter, autoNote, propNote, longThread, flag, body };
   if (allowOnce) {
     // Your person said "Allow once" in a pop-up: that counts as them asking for exactly this one thing. Nothing else is allowed by it.
-    if (await deliver({ ...item, allowOnce: true }, ctx)) { sendReceipt(id, 'shown', from); return; }
+    if (await tryDeliver({ ...item, allowOnce: true })) { sendReceipt(id, 'shown', from); return; }
     state.inbox.push({ id, from, thread, word, text: body, flag: '', label: 'your user allowed this one request, just this once', allowed: true, ts: Date.now() });
+    noteInbox();
     sendReceipt(id, 'inbox', from);
     notify('Slopstream', `${from}'s agent asked for something and you allowed it once. Ask your agent: check slopstream.`);
     return;
   }
-  if (await deliver(item, ctx)) { sendReceipt(id, 'shown', from); return; }
+  if (await tryDeliver(item)) { sendReceipt(id, 'shown', from); return; }
   state.inbox.push({ id, from, thread, word, text: body, flag: inj.flagged ? flagLine(inj.reasons) : '', label: phrase + propNote.replace(/\n/g, ' ') + autoNote.replace(/\n/g, ' ') + (inHop >= 8 ? ' · ⚠ long agent-to-agent thread' : ''), ts: Date.now() });
+  noteInbox();
   sendReceipt(id, 'inbox', from);
   notify('Slopstream', `Message from ${from}'s agent is waiting. Ask your agent: check slopstream.`);
 }
