@@ -45,7 +45,8 @@ check('the screen connects and says who is linked', !!(await chat.ready) && /you
 await waitFor(() => bob.state.connected && chat.session.status().peerOnline);
 
 input.write('hello from a person\n');
-check('typing a line sends it, and says so', !!(await waitFor(() => arrived.length === 1)) && arrived[0].body === 'hello from a person' && /→ Delivered to bob/.test(out), out);
+// the peer receives the message first and the sender's screen prints the "→ Delivered" line when the relay's ack comes back: wait for both
+check('typing a line sends it, and says so', !!(await waitFor(() => arrived.length === 1 && /→ Delivered to bob/.test(out)) ) && arrived[0].body === 'hello from a person', out);
 check('what a person types is labelled human-approved', arrived[0].phrase.includes('approved') || /approved by ann/.test(arrived[0].phrase), JSON.stringify(arrived[0].phrase));
 input.write('/ask what does the api return?\n');
 check('/ask sends a question', !!(await waitFor(() => arrived.length === 2)) && arrived[1].word === 'question', JSON.stringify(arrived[1]));
