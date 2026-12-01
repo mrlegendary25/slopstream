@@ -1,0 +1,54 @@
+name: Agent smoke tests
+
+# Opt-in, and it costs money (see test/smoke/README.md). It runs only when someone clicks "Run workflow": there is deliberately no schedule.
+# To run it monthly instead, add:   schedule: [{ cron: '0 5 1 * *' }]   under `on:` (and make sure the secrets below hold a budget you are happy with).
+# An agent whose secret is not set is skipped with a note, not failed.
+on:
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: Which agent to test
+        type: choice
+        options: [all, opencode, cursor, claude]
+        default: opencode
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: ${{ matrix.agent }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20   # a hard ceiling on what a run can spend
+    strategy:
+      fail-fast: false
+      matrix:
+        # "all" is the three agents; otherwise just the one chosen (inputs.agent is one of the fixed choices above).
+        agent: ${{ fromJSON(inputs.agent == 'all' && '["opencode","cursor","claude"]' || format('["{0}"]', inputs.agent)) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install ${{ matrix.agent }}
+        run: |
+          case "${{ matrix.agent }}" in
+            opencode) brew install anomalyco/tap/opencode-v2 ;;
+            cursor) curl https://cursor.com/install -fsS | bash ;;
+            claude) npm install -g @anthropic-ai/claude-code ;;
+          esac
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Round trip
+        # Only this step sees the keys, and only the one for its own agent. A missing key makes the script skip.
+        env:
+          ANTHROPIC_API_KEY: ${{ matrix.agent == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+          CURSOR_API_KEY: ${{ matrix.agent == 'cursor' && secrets.CURSOR_API_KEY || '' }}
+        run: node test/smoke/roundtrip.js --agent ${{ matrix.agent }}

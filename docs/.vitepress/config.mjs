@@ -49,6 +49,7 @@ export default defineConfig({
           { text: 'Testing', link: '/testing' },
           { text: 'Answering by itself', link: '/autonomy' },
           { text: 'Security', link: '/security' },
+          { text: 'For agent vendors', link: '/for-vendors' },
           { text: 'Encryption design', link: '/encryption' },
           { text: 'What is stored', link: '/data' },
         ],

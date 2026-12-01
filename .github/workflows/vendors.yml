@@ -1,0 +1,128 @@
+name: Vendor checks
+
+# Every night: install each agent's LATEST release, ask its own CLI whether it still accepts what `slopstream init` writes, and open an issue when something breaks.
+# It spends no money (decision G9): no model is called and no API key or secret is used. Anything that calls a model is the opt-in agent-smoke workflow.
+# The jobs that run a vendor's installer have read-only permissions; only the final report job may write issues.
+on:
+  schedule:
+    - cron: '17 3 * * *'   # every night, on Linux and macOS
+    - cron: '47 3 * * 0'   # Sundays: also Windows, to save minutes
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vendors
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: ${{ matrix.agent }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        agent: [claude, codex, opencode, cursor, antigravity]
+        include:
+          - { agent: claude, install: 'npm install -g @anthropic-ai/claude-code' }
+          - { agent: codex, install: 'npm install -g @openai/codex' }
+          # npm's "opencode-ai" is still 1.x; version 2 (the config shape slopstream writes) ships through Homebrew.
+          - { agent: opencode, install: 'brew install anomalyco/tap/opencode-v2' }
+          - { agent: cursor, install: 'curl https://cursor.com/install -fsS | bash' }
+          - { agent: antigravity, install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install ${{ matrix.agent }} (latest)
+        run: ${{ matrix.install }}
+        continue-on-error: true   # a failed install is itself a finding: the check below reports "not installed"
+      - name: Put the vendors' install folders on PATH
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"; fi
+      - name: Check
+        run: |
+          mkdir -p out
+          node test/vendors/${{ matrix.agent }}.js > out/result.json 2> out/stderr.txt || true
+          cat out/result.json
+          # if the check script crashed without a result, still report that as a failure
+          node -e "const fs=require('fs');try{JSON.parse(fs.readFileSync('out/result.json','utf8'))}catch{fs.writeFileSync('out/result.json',JSON.stringify({id:process.argv[1],name:process.argv[1],ok:false,checks:[{name:'the check script produced a result',ok:false,detail:fs.readFileSync('out/stderr.txt','utf8').slice(-300)}]}))}" ${{ matrix.agent }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: vendor-${{ matrix.agent }}-${{ matrix.os }}
+          path: out/
+          retention-days: 7
+
+  check-windows:
+    name: ${{ matrix.agent }} (windows-latest)
+    # Windows only on Sundays (or when run by hand), and only the agents that install from npm.
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '47 3 * * 0'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { agent: claude, install: 'npm install -g @anthropic-ai/claude-code' }
+          - { agent: codex, install: 'npm install -g @openai/codex' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install ${{ matrix.agent }} (latest)
+        run: ${{ matrix.install }}
+        continue-on-error: true
+      - name: Check
+        shell: bash
+        run: |
+          mkdir -p out
+          node test/vendors/${{ matrix.agent }}.js > out/result.json 2> out/stderr.txt || true
+          cat out/result.json
+          node -e "const fs=require('fs');try{JSON.parse(fs.readFileSync('out/result.json','utf8'))}catch{fs.writeFileSync('out/result.json',JSON.stringify({id:process.argv[1],name:process.argv[1],ok:false,checks:[{name:'the check script produced a result',ok:false,detail:fs.readFileSync('out/stderr.txt','utf8').slice(-300)}]}))}" ${{ matrix.agent }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: vendor-${{ matrix.agent }}-windows-latest
+          path: out/
+          retention-days: 7
+
+  report:
+    name: report
+    needs: [check, check-windows]
+    if: always() && needs.check.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vendor-*
+          path: results
+      - name: Summary, and an issue for anything that broke
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/vendor-report.js results

@@ -2,6 +2,14 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Nightly vendor checks** (`.github/workflows/vendors.yml`): every night it installs each agent's latest release (Claude Code, Codex, OpenCode, Cursor, Antigravity), asks the agent's own CLI whether it still accepts what `slopstream init` writes, and opens an issue labelled `vendor-break` when something stops working. No model is called and no secret is used. Windows runs weekly.
+- **Opt-in smoke tests** with a real agent and model (`test/smoke/`, the "Agent smoke tests" workflow). They run only when started by hand, and cost something: see `test/smoke/README.md`.
+- **A prompt-injection benchmark** (`benchmark/`): a corpus of 35 hostile messages, a runner and scoring, with every agent measured raw and through Slopstream. Results are not published yet: see `benchmark/DISCLOSURE.md` for the 30-day vendor notice policy.
+- [For agent vendors](./docs/for-vendors.md): what Slopstream expects from an agent and which extension points would help.
+
 ## [0.8.0] - 2026-12-01
 
 More agents, and a way in for people who have none. All of the new adapters are **experimental**: they are written from each vendor's documentation and have not yet been tested with the real agents.
