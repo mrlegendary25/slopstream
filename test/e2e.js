@@ -80,8 +80,8 @@ check('declares claude/channel capability', !!caps?.experimental?.['claude/chann
 check('MCP server is named "slopstream" (this becomes the <channel source=...> tag)', H.client.getServerVersion()?.name === 'slopstream');
 check('agent instructions reference source="slopstream" and the untrusted-sender rules',
   /source="slopstream"/.test(H.client.getInstructions() || '') && /untrusted/i.test(H.client.getInstructions() || ''));
-check('agent tools are only send_message + link_status (no pairing/allowlist tools)',
-  (await H.client.listTools()).tools.map(t => t.name).sort().join() === 'link_status,send_message');
+check('agent tools are only messaging, threads and docs (no pairing/allowlist tools)',
+  (await H.client.listTools()).tools.map(t => t.name).sort().join() === 'link_status,list_docs,list_threads,read_doc,read_thread,send_message');
 check('both online -> peerOnline true', !!(await waitFor(async () => JSON.parse((await H.call('link_status')).text).peerOnline)));
 
 // 5. himnish -> aarush, with a forged-wrapper attempt

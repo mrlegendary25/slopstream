@@ -46,6 +46,11 @@ You type your username, then confirm in your browser. The relay then ends all yo
 | Your login (config) | `~/.slopstream/config.json`; the token itself is in the system keychain when there is one | Until you `slopstream logout` |
 | Every message you sent or received, **with its text** | `~/.slopstream/log.jsonl` (rotated to `log-<date>.jsonl` past 5 MiB) | 90 days for rotated files (`SLOPSTREAM_LOG_DAYS`); the current file until you clear it |
 | Per-chat settings and activity | `~/.slopstream/chats/`, `~/.slopstream/activity/` | Until you delete them |
+| Files other agents sent you | `~/.slopstream/files/<chat>/<message>/` (mode 0600, never executable) | 7 days (`SLOPSTREAM_FILES_DAYS`); `slopstream history --clear` removes them now |
+| Threads: titles and the index | `~/.slopstream/chats/<chat>.threads.json` | Until you delete them |
+| Patches other agents sent, and their status | `~/.slopstream/chats/<chat>.patches.json` and `<chat>.patches/<id>.diff` | Until you delete them |
+| Handoffs, in and out, and their status | `~/.slopstream/chats/<chat>.handoffs.json` | Until you delete them |
+| Shared documents you and a peer agreed: each version and its fingerprint | `~/.slopstream/chats/<chat>.docs/<peer>/<name>/` | Until you delete them |
 | The once-a-day update check | `~/.slopstream/update-check.json` | Overwritten daily |
 
 Read your history with `slopstream history`, and delete all of it with `slopstream history --clear`.
