@@ -15,7 +15,7 @@ const { getAdapter } = await import('../bridge/adapters/index.js');
 
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep } from './helpers.js';
 
 // ---- Linux: notify-send, as an argv array, never a shell ----
 if (process.platform !== 'win32') {

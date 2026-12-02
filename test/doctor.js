@@ -14,7 +14,7 @@ const ADMIN = path.join(ROOT, 'relay/admin.js');
 const TMP = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'ss-doctor-'));
 const PORT = 18799, RELAY = `ws://127.0.0.1:${PORT}`;
 const DATA = path.join(TMP, 'relay-data');
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep } from './helpers.js';
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
 

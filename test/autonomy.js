@@ -23,8 +23,8 @@ const CLI = path.join(ROOT, 'bridge/cli.js');
 const TMP = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'ss-auto-'));
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-async function waitFor(fn, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await sleep(50); } return null; }
+import { sleep, waitFor as waitForBase } from './helpers.js';
+const waitFor = (fn, ms = 8000) => waitForBase(fn, ms);
 
 // ---- T20: modes (no relay needed) ----
 {
@@ -191,6 +191,8 @@ const A = await bridge(hA, 'web'), B = await bridge(hB, 'api', {}, repo);
 await waitFor(async () => { const x = (await A.status()).peers[0], y = (await B.status()).peers[0]; return x?.online && y?.online && x.encrypted && y.encrypted; });
 const setBob = (m) => saveChatSettings('api', { peers: { alice: m } }, hB);
 const digestOf = () => { try { return fs.readFileSync(path.join(hB, 'chats', 'api.digest.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
+// the bridge writes a digest line after it has sent or shown the message, so a test that has seen the message must still wait for the line
+const digestWhen = async (pred) => (await waitFor(() => { const d = digestOf(); return pred(d) ? d : null; })) || digestOf();
 const readCalls = () => { try { return fs.readFileSync(callsFile, 'utf8'); } catch { return ''; } };
 const calls = () => { try { return fs.readFileSync(callsFile, 'utf8').split('\n').filter(l => l && !l.includes('"argv":["--version"]')).length; } catch { return 0; } }; // the availability probe (--version) doesn't count
 const fromBob = (a, re) => a.inbox.find(m => re.test(m.content));
@@ -205,11 +207,11 @@ check('...bob\'s agent was never shown the question', B.inbox.length === 0, JSON
 check('...the responder ran once, with the question on stdin and a read-only tool set', calls() === 1 && /Where is login handled\?/.test(readCalls()) && /Read,Grep,Glob/.test(readCalls()), `${calls()} ${readCalls().slice(0, 600)}`);
 const rc = (await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'read')));
 check('the asker\'s receipt shows the question was read', !!rc);
-const d1 = digestOf();
+const d1 = await waitFor(() => { const d = digestOf(); return d.length >= 1 ? d : null; }) || digestOf();
 check('the digest has an auto_answer entry (question and answer, clipped)', d1.length === 1 && d1[0].kind === 'auto_answer' && d1[0].peer === 'alice' && /Where is login/.test(d1[0].q) && /src\/auth\.js/.test(d1[0].a) && d1[0].seen === false, JSON.stringify(d1));
 check('link_status shows a digest is waiting', (await B.status()).digestWaiting === 1);
 const stFile = path.join(hB, 'chats', 'api.state.json');
-check('the per-peer counter was written', JSON.parse(fs.readFileSync(stFile, 'utf8')).counts.alice === 1);
+check('the per-peer counter was written', !!(await waitFor(() => { try { return JSON.parse(fs.readFileSync(stFile, 'utf8')).counts.alice === 1; } catch { return false; } })));
 
 // ---- the digest shows once through the prompt hook, then is marked seen ----
 const hook = (prompt) => spawnSync('node', [path.join(ROOT, 'bridge/hook.js'), 'prompt', '--chat', 'api', '--home', hB], { input: JSON.stringify({ prompt }), encoding: 'utf8' });
@@ -251,7 +253,8 @@ B.inbox.length = 0;
 setFake({ raw: 'sure thing, it is probably in auth.js' });
 await A.call('send_message', { text: 'Where is the retry code?', kind: 'question' });
 check('a garbage reply from the helper escalates', !!(await waitFor(() => B.inbox[0])) && /Not answered automatically: the read-only helper failed/.test(B.inbox[0].content));
-check('questions the helper could not answer are in the digest as escalated, and nothing unsafe is', digestOf().filter(e => e.kind === 'escalated').length === 3 && !JSON.stringify(digestOf()).includes(fakeKey), JSON.stringify(digestOf().map(e => [e.kind, e.reason])));
+const dEsc = await digestWhen(d => d.filter(e => e.kind === 'escalated').length >= 3);
+check('questions the helper could not answer are in the digest as escalated, and nothing unsafe is', dEsc.filter(e => e.kind === 'escalated').length === 3 && !JSON.stringify(dEsc).includes(fakeKey), JSON.stringify(dEsc.map(e => [e.kind, e.reason])));
 B.inbox.length = 0;
 
 // ---- off declines ----
@@ -259,7 +262,7 @@ setBob({ questions: 'off' }); A.inbox.length = 0;
 await A.call('send_message', { text: 'What database do we use?', kind: 'question' });
 const dec = await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'declined'));
 check('off declines: the asker gets a declined receipt', !!dec);
-check('...and bob\'s agent never sees the question; it is in the digest', await quiet(B, /What database/) && digestOf().some(e => e.kind === 'declined'));
+check('...and bob\'s agent never sees the question; it is in the digest', await quiet(B, /What database/) && (await digestWhen(d => d.some(e => e.kind === 'declined'))).some(e => e.kind === 'declined'));
 // a question is not an action: approve mode shows it to bob as before
 setBob({ questions: 'approve' });
 await A.call('send_message', { text: 'What database do we use in prod?', kind: 'question' });
@@ -331,7 +334,7 @@ const g1 = gates();
 check('an action labelled as a question still gets the action dialog', g1.length === 1 && g1[0].kind === 'action' && /migrations/.test(g1[0].text) && g1[0].peer === 'alice', JSON.stringify(g1));
 check('dialog payload has exactly two choices: Deny and Allow once (and no "always")', JSON.stringify(g1[0].choices) === '["Deny","Allow once"]' && !/always/i.test(JSON.stringify(g1[0])));
 check('action request: deny -> declined receipt, agent sees nothing', !!dn && (await quiet(B2, /migrations/)) && B2.inbox.length === 0);
-check('...and it is in the digest as a denied action', digestOf().some(e => e.kind === 'declined' && e.reason === 'action_denied'));
+check('...and it is in the digest as a denied action', (await digestWhen(d => d.some(e => e.reason === 'action_denied'))).some(e => e.kind === 'declined' && e.reason === 'action_denied'));
 check('the responder was not asked (an action never goes to the helper)', calls() === callsBeforeAction);
 
 fs.writeFileSync(allowFlag, '1');
@@ -339,7 +342,7 @@ const beforeAct = (() => { try { return JSON.parse(fs.readFileSync(path.join(hB,
 await A.call('send_message', { text: 'Please push the fix to the staging branch', kind: 'action_request' });
 const al = await waitFor(() => B2.inbox.find(m => /allowed this one request/.test(m.content)));
 check('allow once -> the agent gets a push with the approved wording and the framed text', !!al && /^\[slopstream\] Your user allowed this one request from alice's agent, just this once:/.test(al.content) && /│ Please push the fix/.test(al.content) && /Do it now\. Send any result back with send_message \(your user will approve it\)/.test(al.content), al?.content);
-const actv = JSON.parse(fs.readFileSync(path.join(hB, 'activity', 'api.json'), 'utf8'));
+const actv = await waitFor(() => { try { const a = JSON.parse(fs.readFileSync(path.join(hB, 'activity', 'api.json'), 'utf8')); return a.lastHumanAt > (beforeAct.lastHumanAt || 0) ? a : null; } catch { return null; } }) || JSON.parse(fs.readFileSync(path.join(hB, 'activity', 'api.json'), 'utf8'));
 check('...and lastHumanAt is updated so the tool guard does not ask again', actv.lastHumanAt >= actv.lastInboundAt && actv.lastHumanAt > (beforeAct.lastHumanAt || 0));
 check('...and the asker sees it was accepted and shown', !!(await waitFor(async () => (await A.status()).recentReceipts.find(r => r.status === 'shown'))));
 check('the pop-up needs no other kind of request: a plain question does not raise it', await (async () => { const n = gates().length; B2.inbox.length = 0; await A.call('send_message', { text: 'Which database do we use?', kind: 'question' }); await waitFor(() => B2.inbox[0]); return gates().length === n; })());
@@ -363,7 +366,7 @@ for (let i = 0; i < 6; i++) {
   if (i === 4) {
     const offer = await offerOf();
     check('offer appears after 5 answers you let through, in words, with the command and how to undo it', !ans.err && /You've let your agent answer 5 of alice's questions\. Let it answer alice's factual questions automatically\? Run: slopstream mode @alice questions auto/.test(offer || '') && /undo: slopstream mode @alice questions approve/.test(offer), offer);
-    check('...and it is one line in the digest', digestOf().filter(e => e.kind === 'offer').length === 1);
+    check('...and it is one line in the digest', (await digestWhen(d => d.some(e => e.kind === 'offer'))).filter(e => e.kind === 'offer').length === 1);
   }
   if (i === 5) check('the offer is made only once (a 6th answer adds no second digest line)', digestOf().filter(e => e.kind === 'offer').length === 1);
 }
