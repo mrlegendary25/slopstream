@@ -82,9 +82,13 @@ export function updatePatch(chat, id, fields, home = defaultHome()) { atomic(lis
 export function readPatchText(chat, id, home = defaultHome()) { try { return fs.readFileSync(diffFile(chat, id, home), 'utf8'); } catch { return null; } }
 
 // ---- apply ----
-// SLOPSTREAM_GIT lets a test substitute a wrapper that records its arguments. Hooks are switched off whatever the repository says.
+// SLOPSTREAM_GIT lets a test substitute a wrapper (a .js file, or a program) that records its arguments. Hooks are switched off whatever the repository says.
 const NO_HOOKS = ['-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`];
-const git = (args, cwd) => spawnSync(process.env.SLOPSTREAM_GIT || 'git', [...NO_HOOKS, ...args], { cwd, encoding: 'utf8', timeout: 60000, shell: false });
+const git = (args, cwd) => {
+  const custom = process.env.SLOPSTREAM_GIT; // a .js file is run with node, so a test wrapper works the same on Windows
+  const [file, pre] = custom && /\.m?c?js$/.test(custom) ? [process.execPath, [custom]] : [custom || 'git', []];
+  return spawnSync(file, [...pre, ...NO_HOOKS, ...args], { cwd, encoding: 'utf8', timeout: 60000, shell: false });
+};
 export function repoTop(cwd) { const r = git(['rev-parse', '--show-toplevel'], cwd); return r.status === 0 ? r.stdout.trim() : null; }
 export function checkApply(patchFile, cwd) { const r = git(['apply', '--check', '--', patchFile], cwd); return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim() }; }
 export function runApply(patchFile, cwd) { const r = git(['apply', '--', patchFile], cwd); return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim() }; }

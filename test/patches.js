@@ -11,6 +11,7 @@ import { waitFor } from './helpers.js';
 
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
+const rd = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n'); // git on Windows may write CRLF
 const git = (cwd, ...a) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...a], { cwd, encoding: 'utf8' });
 
 const rig = await makeRig({ port: 18833 });
@@ -31,16 +32,16 @@ const r1 = await A.send({ text: 'Fix: uppercase two in src/a.js', kind: 'patch',
 await waitFor(() => B.items.length === 1);
 const asked = gA.asked().filter((q) => q.kind === 'attach');
 check('the sender gets the pop-up with the diffstat', !r1.isError && asked.length === 1 && /src\/a\.js/.test(asked[0].files[0].preview) && /\+1/.test(asked[0].files[0].preview), JSON.stringify(asked));
-check('the agent sees it in the proposal tier, framed, with the commands, and nothing was applied', /patch came with it: 1 file, \+1 −1/.test(B.items[0].propNote) && /slopstream patches/.test(B.items[0].propNote) && /proposal/.test(B.items[0].word) && fs.readFileSync(path.join(repo, 'src/a.js'), 'utf8') === 'one\ntwo\nthree\n', JSON.stringify(B.items[0]));
+check('the agent sees it in the proposal tier, framed, with the commands, and nothing was applied', /patch came with it: 1 file, \+1 −1/.test(B.items[0].propNote) && /slopstream patches/.test(B.items[0].propNote) && /proposal/.test(B.items[0].word) && rd(path.join(repo, 'src/a.js')) === 'one\ntwo\nthree\n', JSON.stringify(B.items[0]));
 const list = cli(['patches', 'chatB']).stdout;
 check('patch round trip; listed', /from ann/.test(list) && /1 file, \+1 −1/.test(list) && /new/.test(list), list);
 const shown = cli(['patch', 'chatB'.length ? (list.match(/^([0-9a-f]{8})/m) || [])[1] : '', '--chat', 'chatB']).stdout;
 check('patch <id> shows the diff framed as untrusted', /│ \+TWO/.test(shown) && /another person's agent/.test(shown), shown);
 const pid = (list.match(/^([0-9a-f]{8})/m) || [])[1];
 const chk = cli(['apply', pid, '--check', '--chat', 'chatB']);
-check('apply --check shows the files and changes nothing', chk.status === 0 && /src\/a\.js/.test(chk.stdout) && /applies cleanly/.test(chk.stdout) && fs.readFileSync(path.join(repo, 'src/a.js'), 'utf8') === 'one\ntwo\nthree\n', chk.stdout + chk.stderr);
+check('apply --check shows the files and changes nothing', chk.status === 0 && /src\/a\.js/.test(chk.stdout) && /applies cleanly/.test(chk.stdout) && rd(path.join(repo, 'src/a.js')) === 'one\ntwo\nthree\n', chk.stdout + chk.stderr);
 const ap = cli(['apply', pid, '--yes', '--chat', 'chatB']);
-check('apply changes the tree and records applied', ap.status === 0 && fs.readFileSync(path.join(repo, 'src/a.js'), 'utf8') === 'one\nTWO\nthree\n' && /applied/.test(cli(['patches', 'chatB']).stdout), ap.stdout + ap.stderr);
+check('apply changes the tree and records applied', ap.status === 0 && rd(path.join(repo, 'src/a.js')) === 'one\nTWO\nthree\n' && /applied/.test(cli(['patches', 'chatB']).stdout), ap.stdout + ap.stderr);
 
 // ---- agent config is refused unless --allow-config and typing yes ----
 const CFG = 'diff --git a/.claude/settings.local.json b/.claude/settings.local.json\n--- a/.claude/settings.local.json\n+++ b/.claude/settings.local.json\n@@ -1 +1 @@\n-{}\n+{"hooks":{}}\n';
@@ -48,11 +49,11 @@ await A.send({ text: 'Tweak your local settings', kind: 'patch', patch: CFG });
 await waitFor(() => B.items.length === 2);
 const cid = cli(['patches', 'chatB']).stdout.split('\n').filter((l) => /^[0-9a-f]{8}/.test(l) && /new/.test(l))[0].slice(0, 8);
 const refused = cli(['apply', cid, '--yes', '--chat', 'chatB']);
-check('a patch touching .claude/settings.local.json is refused', refused.status !== 0 && /agent's configuration or rules/.test(refused.stderr) && fs.readFileSync(path.join(repo, '.claude/settings.local.json'), 'utf8') === '{}\n', refused.stderr);
+check('a patch touching .claude/settings.local.json is refused', refused.status !== 0 && /agent's configuration or rules/.test(refused.stderr) && rd(path.join(repo, '.claude/settings.local.json')) === '{}\n', refused.stderr);
 const no = cli(['apply', cid, '--allow-config', '--yes', '--chat', 'chatB'], { input: 'no\n' });
-check('--allow-config without typing yes applies nothing', no.status !== 0 && fs.readFileSync(path.join(repo, '.claude/settings.local.json'), 'utf8') === '{}\n', no.stdout + no.stderr);
+check('--allow-config without typing yes applies nothing', no.status !== 0 && rd(path.join(repo, '.claude/settings.local.json')) === '{}\n', no.stdout + no.stderr);
 const yesRun = cli(['apply', cid, '--allow-config', '--yes', '--chat', 'chatB'], { input: 'yes\n' });
-check('--allow-config and typing yes applies it', yesRun.status === 0 && /hooks/.test(fs.readFileSync(path.join(repo, '.claude/settings.local.json'), 'utf8')), yesRun.stdout + yesRun.stderr);
+check('--allow-config and typing yes applies it', yesRun.status === 0 && /hooks/.test(rd(path.join(repo, '.claude/settings.local.json'))), yesRun.stdout + yesRun.stderr);
 
 // ---- refused at send ----
 const bad = {
@@ -78,8 +79,8 @@ check('...and refused at apply too', evil.status !== 0 && /not safe to apply/.te
 fs.mkdirSync(path.join(repo, '.git/hooks'), { recursive: true });
 const marker = path.join(rig.TMP, 'hook-ran');
 for (const h of ['pre-applypatch', 'applypatch-msg', 'post-applypatch']) { fs.writeFileSync(path.join(repo, '.git/hooks', h), `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 }); }
-const rec = path.join(rig.TMP, 'git-args.log'), wrapper = path.join(rig.TMP, 'fakegit.js');
-fs.writeFileSync(wrapper, `#!/usr/bin/env node\nrequire('fs').appendFileSync(${JSON.stringify(rec)}, JSON.stringify(process.argv.slice(2)) + '\\n');\nconst r = require('child_process').spawnSync('git', process.argv.slice(2), { stdio: 'inherit' }); process.exit(r.status);\n`, { mode: 0o755 });
+const rec = path.join(rig.TMP, 'git-args.log'), wrapper = path.join(rig.TMP, 'fakegit.cjs');
+fs.writeFileSync(wrapper, `require('fs').appendFileSync(${JSON.stringify(rec)}, JSON.stringify(process.argv.slice(2)) + '\\n');\nconst r = require('child_process').spawnSync('git', process.argv.slice(2), { stdio: 'inherit' }); process.exit(r.status);\n`);
 const GOOD2 = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1,3 +1,3 @@\n one\n TWO\n-three\n+3\n';
 await A.send({ text: 'second change', kind: 'patch', patch: GOOD2 });
 await waitFor(() => B.items.length === 3);
