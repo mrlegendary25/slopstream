@@ -21,12 +21,14 @@ export function resolveWindowsBin(bin) {
     const ext = path.extname(c).toLowerCase();
     if (ext === '.exe' || ext === '.com') return { file: c, args: [] };
     if (ext !== '.cmd' && ext !== '.bat') continue;
-    // An npm shim looks like:  "%~dp0\node.exe"  "%~dp0\..\pkg\bin\thing.js" %*
+    // An npm shim looks like:  "%~dp0\node.exe"  "%~dp0\..\pkg\bin\thing.js" %*   (or, for a package that ships a native program, "%~dp0\node_modules\pkg\bin\thing.exe" %*)
     try {
-      const m = fs.readFileSync(c, 'utf8').match(/%~dp0[\\/]?([^"%\r\n]*?\.js)/i);
-      if (!m) continue;
-      const js = path.resolve(path.dirname(c), m[1].trim().replace(/[\\/]/g, path.sep));
-      if (fs.existsSync(js)) return { file: process.execPath, args: [js] };
+      const text = fs.readFileSync(c, 'utf8');
+      for (const m of text.matchAll(/%~dp0[\\/]?([^"%\r\n]*?\.(?:js|exe))/gi)) {
+        const target = path.resolve(path.dirname(c), m[1].trim().replace(/[\\/]/g, path.sep));
+        if (/(^|[\\/])node\.exe$/i.test(target) || !fs.existsSync(target)) continue; // the shim's own `node.exe` is the interpreter, not the program
+        return /\.exe$/i.test(target) ? { file: target, args: [] } : { file: process.execPath, args: [target] };
+      }
     } catch { /* unreadable shim, try the next candidate */ }
   }
   return null;

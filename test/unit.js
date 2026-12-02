@@ -532,6 +532,18 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   check('vendors.yml puts install folders on PATH before installing', pathStep > 0 && installStep > pathStep, `${pathStep} ${installStep}`);
 }
 
+{
+  const { resolveWindowsBin } = await import('../bridge/winbin.js');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-winbin-'));
+  fs.mkdirSync(path.join(d, 'node_modules/x/bin'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'node_modules/x/bin/x.exe'), ''); fs.writeFileSync(path.join(d, 'node_modules/x/bin/y.js'), '');
+  fs.writeFileSync(path.join(d, 'a.cmd'), '@ECHO off\r\n"%~dp0\\node_modules\\x\\bin\\x.exe"   %*\r\n');
+  fs.writeFileSync(path.join(d, 'b.cmd'), '@ECHO off\r\n"%~dp0\\node.exe"  "%~dp0\\node_modules\\x\\bin\\y.js" %*\r\n');
+  const a = resolveWindowsBin(path.join(d, 'a.cmd')), b = resolveWindowsBin(path.join(d, 'b.cmd'));
+  check('a Windows npm shim that wraps a native .exe is resolved (Claude Code ships one), and node.exe is never mistaken for the program', a?.file.endsWith('x.exe') && a.args.length === 0 && b?.file === process.execPath && b.args[0].endsWith('y.js'), JSON.stringify([a, b]));
+  fs.rmSync(d, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
 
