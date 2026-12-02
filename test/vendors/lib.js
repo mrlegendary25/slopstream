@@ -35,7 +35,9 @@ export async function runVendor({ id, bin, checks, version }) {
   const result = { id, name: adapter.name, version: version || null, testedVersion: adapter.manifest.testedVersion, ok: true, skipped: false, checks: [] };
   if (process.env.INSTALL_OUTCOME === 'failure') result.installFailed = true; // set by the workflow: the install step itself failed, so this is our CI, not a vendor break
   if (!bin) {
-    result.skipped = true; result.ok = false; result.checks.push({ name: 'agent is installed', ok: false, detail: `${adapter.name} was not found (set SLOPSTREAM_${id.toUpperCase().replace(/-/g, '_')}_BIN, or install it)` });
+    const probe = sh(process.env[`SLOPSTREAM_${id.toUpperCase().replace(/-/g, '_')}_BIN`] || id, ['--version'], { timeout: 20000 }); // say why, not only that
+    const why = probe.error ? probe.error.message : `\`--version\` exited ${probe.code}: ${probe.out.trim().slice(0, 160)}`;
+    result.skipped = true; result.ok = false; result.checks.push({ name: 'agent is installed', ok: false, detail: `${adapter.name} was not found or did not run (${why}). Set SLOPSTREAM_${id.toUpperCase().replace(/-/g, '_')}_BIN, or install it` });
     console.log(JSON.stringify(result, null, 2)); process.exit(2);
   }
   const sb = sandbox(id);
