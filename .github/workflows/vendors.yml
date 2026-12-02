@@ -97,7 +97,6 @@ jobs:
           INSTALL_OUTCOME: ${{ steps.install.outcome }}
         run: |
           mkdir -p out
-          echo "prefix: $(npm prefix -g)"; ls "$(npm prefix -g)" | head -20; node -e "console.log(process.env.PATH.split(require('path').delimiter).join('\n'))" | head -30
           node test/vendors/${{ matrix.agent }}.js > out/result.json 2> out/stderr.txt || true
           cat out/result.json
           node -e "const fs=require('fs');try{JSON.parse(fs.readFileSync('out/result.json','utf8'))}catch{fs.writeFileSync('out/result.json',JSON.stringify({id:process.argv[1],name:process.argv[1],ok:false,...(process.env.INSTALL_OUTCOME==='failure'?{installFailed:true}:{}),checks:[{name:'the check script produced a result',ok:false,detail:fs.readFileSync('out/stderr.txt','utf8').slice(-300)}]}))}" ${{ matrix.agent }}

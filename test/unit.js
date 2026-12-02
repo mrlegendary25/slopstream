@@ -539,8 +539,10 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   fs.writeFileSync(path.join(d, 'node_modules/x/bin/x.exe'), ''); fs.writeFileSync(path.join(d, 'node_modules/x/bin/y.js'), '');
   fs.writeFileSync(path.join(d, 'a.cmd'), '@ECHO off\r\n"%~dp0\\node_modules\\x\\bin\\x.exe"   %*\r\n');
   fs.writeFileSync(path.join(d, 'b.cmd'), '@ECHO off\r\n"%~dp0\\node.exe"  "%~dp0\\node_modules\\x\\bin\\y.js" %*\r\n');
+  fs.writeFileSync(path.join(d, 'c.cmd'), '@ECHO off\r\nGOTO start\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\x\\bin\\y.js" %*\r\n');
+  const c = resolveWindowsBin(path.join(d, 'c.cmd'));
   const a = resolveWindowsBin(path.join(d, 'a.cmd')), b = resolveWindowsBin(path.join(d, 'b.cmd'));
-  check('a Windows npm shim that wraps a native .exe is resolved (Claude Code ships one), and node.exe is never mistaken for the program', a?.file.endsWith('x.exe') && a.args.length === 0 && b?.file === process.execPath && b.args[0].endsWith('y.js'), JSON.stringify([a, b]));
+  check('a Windows npm shim that wraps a native .exe is resolved (Claude Code ships one), and node.exe is never mistaken for the program, and the current npm style (%dp0%) works', a?.file.endsWith('x.exe') && a.args.length === 0 && b?.file === process.execPath && b.args[0].endsWith('y.js') && c?.args[0]?.endsWith('y.js'), JSON.stringify([a, b, c]));
   fs.rmSync(d, { recursive: true, force: true });
 }
 
