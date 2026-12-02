@@ -21,7 +21,8 @@ export const TEXT_TYPES = new Set(['code', 'text', 'data', 'diff']);
 export const DEFAULT_ALLOWED = ['code', 'text', 'data', 'diff'];
 export const ALLOW_TOKENS = [...Object.keys(TYPES), 'dotfiles'];
 export const typeOf = (name) => { const ext = path.extname(String(name)).toLowerCase(); return Object.keys(TYPES).find((t) => TYPES[t].includes(ext)) || null; };
-const INLINE_MAX = 4096;
+const INLINE_MAX = 4096;          // text files up to this size are also shown inline, framed
+export const INLINE_MAX_NO_FILES = 16384; // an agent that can't open a path gets more inline, since that is the only way it sees the file
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const MAGIC = { image: [[0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff], [0x47, 0x49, 0x46, 0x38], [0x52, 0x49, 0x46, 0x46]], pdf: [[0x25, 0x50, 0x44, 0x46]] };
@@ -107,7 +108,7 @@ export function verifyIncoming(att, { allow = DEFAULT_ALLOWED } = {}) {
 }
 
 // <home>/files/<chat>/<msgId>/<name>: folders 0700, files 0600, never executable. A repeated name gets -1, -2.
-export function saveIncoming({ chat, msgId, files, home = defaultHome() }) {
+export function saveIncoming({ chat, msgId, files, home = defaultHome(), inlineMax = INLINE_MAX }) {
   const dir = path.join(home, 'files', chat, msgId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const used = new Set();
@@ -119,7 +120,7 @@ export function saveIncoming({ chat, msgId, files, home = defaultHome() }) {
     const file = path.join(dir, name);
     fs.writeFileSync(file, f.buf, { mode: 0o600 });
     try { fs.chmodSync(file, 0o600); } catch { /* windows */ }
-    return { ...f, name, path: file, shown: shorten(file), inline: f.text !== null && f.size <= INLINE_MAX ? f.text : null };
+    return { ...f, name, path: file, shown: shorten(file), inline: f.text !== null && f.size <= inlineMax ? f.text : null };
   });
 }
 

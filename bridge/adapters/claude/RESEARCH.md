@@ -10,3 +10,7 @@
 - **Headless read-only mode (verified):** `claude -p --tools Read,Grep,Glob --allowedTools 'Read(//abs/**)' ... --permission-mode dontAsk --strict-mcp-config --mcp-config '{"mcpServers":{}}'`. JSON output `{is_error, subtype, result, total_cost_usd}`.
 - **Version:** `claude --version`.
 - **Windows and Linux:** `claude` can be an npm `.cmd` shim on Windows (handled by `bridge/winbin.js`). Hook commands are quoted for a POSIX shell; Windows hook quoting is covered by the CI tests.
+
+## Files (Phase 4a)
+
+- **`files: true`.** Claude Code's Read tool opens any absolute path (it asks permission outside the project), so a received file's path is enough. From the documentation; the path flow was not run on a real Claude Code in this phase.

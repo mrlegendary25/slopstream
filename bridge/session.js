@@ -35,7 +35,7 @@ import { appendDigest, unseen, readState, updateState } from './digest.js';
 import { applyEvent, loadProposals, saveProposals, appendDecision, readOutbox, updateOutbox, replyCount, TERMINAL, waitingCount } from './proposals.js';
 import { TIER_WORD } from './classify.js';
 import { scanSecrets, redactSecrets, describeFindings } from './secret-scan.js';
-import { readOutgoing, toAtt, attBytes, verifyIncoming, saveIncoming, sweepFiles, previewOf, prettySize, TEXT_TYPES } from './attachments.js';
+import { readOutgoing, toAtt, attBytes, verifyIncoming, saveIncoming, sweepFiles, previewOf, prettySize, TEXT_TYPES, INLINE_MAX_NO_FILES } from './attachments.js';
 import { parseDiff, diffstat, summary as patchSummary, savePatch } from './patch.js';
 import { touchThread, cleanTitle, titleFromText, listThreads, findThread, history as threadHistory } from './threads.js';
 import { recordHandoff, setHandoff, composeHandoff, handoffTitle, loadHandoffs } from './handoffs.js';
@@ -760,8 +760,9 @@ async function deliverInbound(m) {
   // A person let it through: now the files are saved (outside the project), the patch is filed, and the thread is on the index.
   let shownText = bodyShown;
   if (attRes.ok.length && !isPatch && !isDocEdit) {
-    const saved = saveIncoming({ chat: CHAT, msgId: id, files: attRes.ok });
-    propNote += saved.map((f) => `\nAttached (untrusted, from ${from}'s agent): ${f.shown} (${prettySize(f.size)}, ${f.type})`).join('');
+    const canOpen = adapter?.manifest?.files !== false; // false: this agent can't open a path, so the file is shown inline instead
+    const saved = saveIncoming({ chat: CHAT, msgId: id, files: attRes.ok, ...(canOpen ? {} : { inlineMax: INLINE_MAX_NO_FILES }) });
+    propNote += saved.map((f) => `\nAttached (untrusted, from ${from}'s agent): ${f.shown} (${prettySize(f.size)}, ${f.type})${canOpen || f.inline !== null ? '' : ` Too big to show here: ask your user to open it.`}`).join('');
     shownText += saved.filter((f) => f.inline !== null).map((f) => `\n\n[${f.name}]\n${sanitize(f.inline)}`).join('');
   }
   propNote += droppedNote;

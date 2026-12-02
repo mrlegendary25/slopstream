@@ -72,6 +72,7 @@ export default {
     digest: 'tool',
     responder: false, // the `codex exec` flags were never verified on a real Codex, so automatic answers are off until they are (see RESEARCH.md)
     rulesFile: 'AGENTS.md',
+    files: true,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: ['.codex/config.toml', 'AGENTS.md'],
     scope: 'folder',
   },

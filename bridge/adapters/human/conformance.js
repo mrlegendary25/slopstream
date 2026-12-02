@@ -13,11 +13,16 @@ export default {
   async launch({ cfg, chat, env, gate }) {
     const input = new PassThrough(), output = new PassThrough();
     let printed = ''; output.on('data', (d) => { printed += d; });
-    const { session, done, ready } = openChat({ cfg, chat, input, output, env });
+    const { session, done, ready } = openChat({ cfg, chat, input, output, env, home: env.SLOPSTREAM_HOME }); // its own data folder: the kit's other side runs in this same process
     await ready;
     const state = { cursor: 0 };
     // send_message maps to typing a line; the result is the first "→" / "✗" line printed after it.
     const call = async (name, args = {}) => {
+      // the read tools are the screen's /threads, /thread, /docs and /doc: the same text, so the person sees what an agent would
+      if (name === 'list_threads') return { err: false, text: session.listThreadsTool(args).text };
+      if (name === 'read_thread') return { err: false, text: session.readThreadTool(args).text };
+      if (name === 'list_docs') return { err: false, text: session.listDocsTool(args).text };
+      if (name === 'read_doc') return { err: false, text: session.readDocTool(args).text };
       if (name !== 'send_message') return { err: true, text: `not available in the terminal client: ${name}` };
       const mark = printed.length;
       input.write(`${args.kind === 'question' ? '/ask ' : ''}${args.text}\n`);

@@ -30,6 +30,8 @@ for (const a of listAdapters()) {
   if (!['folder', 'global'].includes(m.scope)) bad('scope');
   if (!Array.isArray(m.configFiles)) bad('configFiles');
   if (m.rulesFile !== null && typeof m.rulesFile !== 'string') bad('rulesFile');
+  if (typeof m.files !== 'boolean') bad('files');
+  if (!fs.readFileSync(path.join(DIR, a.id, 'RESEARCH.md'), 'utf8').includes(`**\`files: ${m.files}\`.**`)) bad('RESEARCH.md does not back up the files value');
   for (const fn of ['detect', 'install', 'uninstall', 'inspect', 'checks', 'instructions', 'startCommand']) if (typeof a[fn] !== 'function') bad(`missing ${fn}()`);
   if (m.guard === 'hook' && !a.hooks?.safeTools) bad('guard: "hook" needs hooks.safeTools');
   if (m.inbound.includes('push') && typeof a.deliver !== 'function' && !a.mcpCapabilities) bad('push needs deliver() or an MCP capability');

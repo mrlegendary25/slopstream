@@ -7,3 +7,7 @@
 - **Safety:** every send still goes through the secret scan and the turn limit. Action requests from a peer still get the pop-up.
 - **Needs a terminal:** a TTY (tests use `SLOPSTREAM_ALLOW_NONINTERACTIVE=1`).
 - **Not applicable:** hooks, a rules file and a guard (there is no agent to guard).
+
+## Files (Phase 4a)
+
+- **`files: true`.** The person opens the file themselves.

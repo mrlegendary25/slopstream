@@ -70,6 +70,7 @@ export default {
     digest: 'hook',
     responder: true,
     rulesFile: 'CLAUDE.md',
+    files: true,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: ['.mcp.json', 'CLAUDE.md', '.claude/settings.local.json'],
     scope: 'folder',
   },

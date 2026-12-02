@@ -19,6 +19,7 @@ export default {
     digest: 'tool',
     responder: false,
     rulesFile: null,
+    files: true,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: [],
     scope: 'folder',
   },

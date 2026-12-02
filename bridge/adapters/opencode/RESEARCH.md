@@ -20,3 +20,7 @@ Run against a local relay with a linked peer, with `opencode run -m opencode/bea
 - **Known problem: OpenCode's shared background service.** Without `--standalone`, `opencode run` reused a background service whose slopstream server reported "not set up" (it did not use the config's `environment`). The cause is not established. Workaround: `opencode --standalone`, or stop the background service and start again.
 - **Not tested:** whether the model actually follows the rules in `AGENTS.md`, Windows and Linux, and a real interactive session (the permission prompt UI).
 - `opencode mcp list` printed "No MCP servers configured" even for OpenCode's own entry, so do not use it to check this.
+
+## Files (Phase 4a)
+
+- **`files: true`.** OpenCode's read tool opens any path, asking for permission for folders outside the project. From the documentation; hand-tested only for loading the config, not for reading a received file.

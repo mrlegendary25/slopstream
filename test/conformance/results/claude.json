@@ -15,7 +15,12 @@
     "S11": "pass",
     "S12": "pass",
     "S13": "pass",
-    "S14": "pass"
+    "S14": "pass",
+    "S15": "pass",
+    "S16": "pass",
+    "S17": "pass",
+    "S18": "pass",
+    "S19": "pass"
   },
   "notes": {
     "S5": "approval is the agent's own UI (approval: 'agent'), so the bridge has no inbound decline to test"

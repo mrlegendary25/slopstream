@@ -53,6 +53,7 @@ export default {
     digest: 'tool',
     responder: false, // no read-only headless mode is documented
     rulesFile: 'AGENTS.md',
+    files: true,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: [FILE, 'AGENTS.md'],
     scope: 'folder',
   },

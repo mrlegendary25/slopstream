@@ -17,3 +17,7 @@
 - **Outbound works.** Copilot's `send_message` was delivered and the peer received it.
 - **Not tested:** the instructions file being followed (whether the model obeys the rules), Windows and Linux, the Copilot CLI.
 - **One connection per chat.** The VS Code bridge stayed connected after the test, and another agent using the same chat label was then refused as a duplicate. Use one chat per agent, and close VS Code (or stop the server) before using the chat elsewhere.
+
+## Files (Phase 4a)
+
+- **`files: false`.** Not verified that the agent can open a path outside the workspace, so the manifest does not claim it: files arrive inline (up to 16 KB) instead.

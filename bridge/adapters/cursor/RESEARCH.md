@@ -22,3 +22,7 @@
 - **A changed server entry needs approval again.** After `init` rewrote the entry (a different chat), the server went back to "needs approval".
 - **The agent's environment is not passed to the server.** Cursor did not hand my shell's `SLOPSTREAM_GATE_CMD` to the MCP server, so the bridge fell back to the native pop-up. On Linux (no native pop-up) put `SLOPSTREAM_GATE_CMD` in the `env` of the server entry in `.cursor/mcp.json`.
 - **One connection per chat.** A second agent on the same chat label is refused as a duplicate, so use one chat per agent.
+
+## Files (Phase 4a)
+
+- **`files: false`.** Not verified that the agent can open a path outside the workspace (Cursor limits file access to the workspace by default), so the manifest does not claim it: files arrive inline (up to 16 KB) instead.

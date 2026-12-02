@@ -13,6 +13,12 @@ const OUT = path.join(ROOT, 'docs/agents.md');
 // Where each agent's setup is explained (a page per agent arrives with the adapter; until then the closest page).
 const SETUP = { claude: ['Quick start', './quickstart'], codex: ['Codex', './codex'], generic: ['Using Slopstream', './using'], human: ['Terminal client', './agents/human'], antigravity: ['Antigravity CLI', './agents/antigravity'], cursor: ['Cursor', './agents/cursor'], opencode: ['OpenCode', './agents/opencode'], copilot: ['Copilot in VS Code', './agents/copilot'], 'claude-desktop': ['Claude Desktop', './agents/claude-desktop'] };
 
+// "Patches/handoffs/docs": yes when the conformance scenarios for all three pass on this adapter.
+function collab(id) {
+  let r; try { r = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/conformance/results', `${id}.json`), 'utf8')); } catch { return 'not run'; }
+  const v = ['S16', 'S17', 'S19'].map((s) => r.results?.[s]);
+  return v.every((x) => x === 'pass') ? 'yes' : v.every((x) => x === 'pass' || x === 'n/a') && v.some((x) => x === 'pass') ? 'partly' : 'no';
+}
 function conformance(id) {
   let r; try { r = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/conformance/results', `${id}.json`), 'utf8')); } catch { return { text: 'not run', na: [] }; }
   const vals = Object.values(r.results);
@@ -23,7 +29,7 @@ function conformance(id) {
 export function render() {
   const rows = listAdapters().map((a) => {
     const m = a.manifest, c = conformance(a.id), [stext, slink] = SETUP[a.id] || ['', ''];
-    return `| ${a.name} | ${m.level} | ${inboundText(m)} | ${approvalText(m)} | ${guardText(m)} | ${m.responder ? 'yes' : 'no'} | ${m.testedVersion || (a.builtin || a.id === 'generic' ? 'n/a' : 'not tested yet')} | ${c.text} | ${stext ? `[${stext}](${slink})` : '-'} |`;
+    return `| ${a.name} | ${m.level} | ${inboundText(m)} | ${approvalText(m)} | ${guardText(m)} | ${m.responder ? 'yes' : 'no'} | ${m.files ? 'opens the path' : 'inline only'} | ${collab(a.id)} | ${m.testedVersion || (a.builtin || a.id === 'generic' ? 'n/a' : 'not tested yet')} | ${c.text} | ${stext ? `[${stext}](${slink})` : '-'} |`;
   });
   const na = listAdapters().flatMap((a) => conformance(a.id).na.map(([s, why]) => `- **${a.name}, ${s}:** ${why}.`));
   return `# Supported agents
@@ -32,8 +38,8 @@ export function render() {
 
 Slopstream works through a small **adapter** for each agent. This page lists what each adapter does, and it is generated from the adapters themselves and from the conformance results, never written by hand. On your machine, \`slopstream agents\` prints the same table with the versions you have installed.
 
-| Agent | Level | Inbound | Approval | Guard | Auto answers | Tested with | Conformance | Setup |
-|---|---|---|---|---|---|---|---|---|
+| Agent | Level | Inbound | Approval | Guard | Auto answers | Files | Patches/handoffs/docs | Tested with | Conformance | Setup |
+|---|---|---|---|---|---|---|---|---|---|---|
 ${rows.join('\n')}
 
 ## What the columns mean
@@ -43,8 +49,10 @@ ${rows.join('\n')}
 - **Approval.** Who approves messages by default. *agent* is the agent's own permission prompt. *pop-up* is Slopstream's own pop-up, which asks you before the agent sees an incoming message and before an outgoing one is sent. Pop-ups work on macOS and Windows; on Linux set \`SLOPSTREAM_GATE_CMD\` to your own approver.
 - **Guard.** *hook* means the agent can be made to ask you before a tool call runs once a peer's message has arrived. A dash means the agent has no such hook.
 - **Auto answers.** Whether Slopstream may let a read-only copy of the agent answer a peer's simple questions by itself (see [Answering by itself](./autonomy)). It is "no" until a headless read-only mode has been verified on a real install.
+- **Files.** What happens to a file a peer sends. *opens the path* means the agent can open the saved file at the path it is told. *inline only* means the adapter does not claim that, so the file's text is shown inside the message instead (up to 16 KB). Files are always saved outside your project, never run, and need your approval to send (see [Using Slopstream](./using)).
+- **Patches/handoffs/docs.** *yes* means the conformance scenarios for patches, handoffs and shared docs all pass on this adapter. Nothing is applied, accepted or agreed by the agent: the people do that.
 - **Tested with.** The agent version the adapter's research and conformance were checked against. "not tested yet" means the adapter was written from the vendor's docs and has not been run with the real agent; "n/a" means there is no agent binary to check.
-- **Conformance.** Scenarios passed out of those that apply. Every adapter runs the same 14 scenarios: tools listed, send, receive, offline peer, declined, injection, oversized, reconnect, secret, guard, install, doctor, rules and action request.
+- **Conformance.** Scenarios passed out of those that apply. Every adapter runs the same 19 scenarios: tools listed, send, receive, offline peer, declined, injection, oversized, reconnect, secret, guard, install, doctor, rules, action request, attachment, patch, handoff, threads and docs.
 
 ## The safety bar for "supported"
 

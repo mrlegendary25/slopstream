@@ -33,6 +33,7 @@ export default {
     digest: 'tool',
     responder: false,
     rulesFile: RULES_FILE,
+    files: false,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: ['.mcp.json', RULES_FILE],
     scope: 'folder',
   },
