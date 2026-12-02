@@ -613,6 +613,15 @@ async function pollOutbox() {
   try {
     for (const req of todo) {
       const finish = (res) => updateOutbox(CHAT, (list) => list.map((x) => (x.rid === req.rid ? { ...x, done: true, ...res } : x)));
+      if (req.op === 'doc_seed') {
+        // `slopstream template use`: propose the template's doc skeleton as v1. It is an ordinary doc edit: the attach pop-up shows it, and both people must accept it.
+        const who = req.peer || (state.peers.length === 1 ? state.peers[0].user : null);
+        if (!who || !state.peers.some((x) => x.user === who)) { finish({ ok: false, error: 'ambiguous_peer' }); continue; }
+        if (currentVersion(CHAT, who, req.doc) > 0) { finish({ ok: false, error: 'exists' }); continue; }
+        const r = await send({ kind: 'doc_edit', to: who, doc: String(req.doc), base_version: 0, doc_text: String(req.text), text: `Start of the shared doc "${req.doc}" (from the ${req.template || 'workflow'} template)` });
+        finish({ ok: !r.isError, ...(r.isError ? { error: r.text } : { id: /msg_id=([0-9a-f-]{36})/.exec(r.text)?.[1] }) });
+        continue;
+      }
       const p = loadProposals(CHAT)[req.id];
       if (!p) { finish({ ok: false, error: 'unknown' }); continue; }
       const peer = p.parties.find((x) => x !== cfg.user);

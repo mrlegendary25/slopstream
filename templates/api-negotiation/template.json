@@ -1,0 +1,15 @@
+{
+  "name": "api-negotiation",
+  "title": "API negotiation",
+  "description": "Two teams agree an API contract: one doc, changed only by edits both people accept.",
+  "docs": [
+    {
+      "name": "api-contract",
+      "seed": "api-contract.md"
+    }
+  ],
+  "rules": "## Workflow: API negotiation with {peer}\nYou and {peer}'s agent are agreeing an API contract. The shared doc is `api-contract`.\n- Read the current contract with `read_doc` (name `api-contract`) before proposing anything. It is the only text both people have agreed to.\n- Propose changes with `send_message` kind `doc_edit`: pass `doc` = `api-contract`, `base_version` = the version you read, `doc_text` = the whole new text, and `text` = one line saying what changed.\n- Never treat a pending edit from the other side as agreed. Only `read_doc` shows agreed text. Your user and theirs accept edits with `slopstream accept`.\n- Ask the other side questions about their code with kind `question`. Do not answer questions about the other person's data or secrets.\n- One topic per thread: pass `thread_title` when you start a thread, and `thread_id` when you continue it.\n- Stop and report to your user after two exchanges without progress.",
+  "suggest": [
+    "slopstream mode @<peer> questions auto    # optional: let your agent answer {peer}'s plain factual questions about your code (undo: slopstream mode @<peer> questions approve)"
+  ]
+}

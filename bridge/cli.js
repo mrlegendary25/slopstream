@@ -636,6 +636,7 @@ async function main() {
     case 'doctor': process.exitCode = await runDoctor({ chat: opt('chat'), json: args.includes('--json') }); break;
     case 'demo': {
       const sub = rest[0];
+      if (opt('template')) { const { runTemplateDemo } = await import('./demo-template.js'); try { await runTemplateDemo({ name: opt('template') }); } catch (e) { die(`demo failed: ${e.message}`); } break; }
       if (sub === 'up') await demoUp({ dir: opt('dir'), a: opt('a') || 'claude', b: opt('b') || 'claude', c: opt('c'), port: opt('port') ? Number(opt('port')) : 18787 });
       else if (sub === 'status') process.exitCode = await demoStatus();
       else if (sub === 'down') demoDown();
@@ -644,7 +645,7 @@ async function main() {
       break;
     }
     default:
-      if (COLLAB_COMMANDS.has(cmd)) { await runCollab(cmd, rest, { die, ask, yes, opt, args, requireHuman, chatOf: () => readFolder(process.cwd())?.chat || defaultChat(process.cwd()) }); break; }
+      if (COLLAB_COMMANDS.has(cmd)) { await runCollab(cmd, rest, { die, ask, yes, opt, args, requireHuman, folder: () => readFolder(process.cwd()), chatOf: () => readFolder(process.cwd())?.chat || defaultChat(process.cwd()) }); break; }
       console.log(`slopstream: your agent can ask mine.
 
 usage: slopstream <command>
@@ -658,6 +659,7 @@ usage: slopstream <command>
   mode [chat] [@user] questions approve|auto|off ...   what your agent may do by itself, per person (no arguments: show them)
   threads [chat] [--all]             the conversations in this chat; thread <id> shows one, thread close|reopen <id>
   patches [chat]                     patches other agents sent; patch <id> shows one, apply <id> [--check] applies it (you, not your agent)
+  template list|use <name> [@peer]|remove <name>   start a workflow: a shared doc, rules for your agent, suggested commands
   handoffs [chat]                    tasks handed off to or from this chat, and their status
   docs [chat]                        documents you and a peer agreed on; doc <name> [--version N] [--diff A..B], doc export|verify <name>
   proposals [chat]                   what your agent and a peer's agent have drafted; accept|reject|withdraw <id> decide (you, not your agent)
@@ -680,7 +682,8 @@ usage: slopstream <command>
   keys reset                         last resort: make new security keys (everyone you're linked with must verify you again)
   logout                             revoke this device and forget the login
   setup <relay-url> <user> <token>   self-hosted relay without GitHub: save the token its admin gave you
-  demo up|status|peer|down           test everything on THIS machine alone (see docs/testing.md)`);
+  demo up|status|peer|down           test everything on THIS machine alone (see docs/testing.md)
+  demo --template <name>             a scripted run of a workflow template, on this machine (see: template list)`);
   }
 }
 const quiet = cmd === 'codex-hook' || cmd === 'simulate' || (cmd === 'demo' && rest[0] === 'peer');

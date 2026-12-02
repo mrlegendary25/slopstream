@@ -9,11 +9,15 @@ import { loadHandoffs } from './handoffs.js';
 import { listDocs, readIndex, readVersion, fingerprint, lineDiff, decisionsDoc, DOC_NAME } from './docs.js';
 import { frameBody } from './inbound.js';
 import { isAgentConfig, isGitPath } from './protected.js';
+import crypto from 'node:crypto';
+import { readOutbox, updateOutbox } from './proposals.js';
+import { listTemplates, loadTemplate, addRules, removeRules, suggestions } from './templates.js';
+import { getAdapter } from './adapters/index.js';
 
 const when = (ts) => { try { return new Date(ts).toLocaleString(); } catch { return ''; } };
-export const COLLAB_COMMANDS = new Set(['threads', 'thread', 'patches', 'patch', 'apply', 'dismiss', 'handoffs', 'docs', 'doc']);
+export const COLLAB_COMMANDS = new Set(['threads', 'thread', 'patches', 'patch', 'apply', 'dismiss', 'handoffs', 'docs', 'doc', 'template']);
 
-export async function runCollab(cmd, rest, { die, ask, yes, opt, args, requireHuman, chatOf }) {
+export async function runCollab(cmd, rest, { die, ask, yes, opt, args, requireHuman, chatOf, folder }) {
   const chat = (first) => opt('chat') || first || chatOf();
   const flag = (f) => args.includes(`--${f}`);
   const prefixHit = (list, prefix, what) => {
@@ -159,6 +163,47 @@ export async function runCollab(cmd, rest, { die, ask, yes, opt, args, requireHu
     if (t === null) die(`"${name}" has versions 1 to ${d.version}.`);
     console.log(`${name} v${n}, agreed by you and ${d.peer} on ${when(v.agreedAt)} (fingerprint ${fingerprint(v.chain)})\n`);
     console.log(t);
+    return;
+  }
+
+  if (cmd === 'template') {
+    const sub = rest.shift();
+    if (!sub || sub === 'list') {
+      for (const t of listTemplates()) console.log(`${t.name.padEnd(24)} ${t.title}: ${t.description}`);
+      console.log('\nStart one in a linked folder: slopstream template use <name> [@peer]');
+      return;
+    }
+    if (!['use', 'remove'].includes(sub)) die('usage: slopstream template list   |   template use <name> [@peer] [chat]   |   template remove <name>');
+    const name = rest.find((x) => !x.startsWith('@')); const peer = (rest.find((x) => x.startsWith('@')) || '').slice(1) || null;
+    const c = chat(rest.filter((x) => !x.startsWith('@'))[1]);
+    if (!name) die(`usage: slopstream template ${sub} <name>`);
+    let t; try { t = loadTemplate(name); } catch (e) { die(e.message); }
+    const fol = folder(); const adapter = fol ? (() => { try { return getAdapter(fol.agent); } catch { return null; } })() : null;
+    const rulesFile = adapter?.manifest.rulesFile ? path.join(process.cwd(), adapter.manifest.rulesFile) : null;
+    if (sub === 'remove') {
+      if (!rulesFile) die('This folder has no rules file for its agent, so there is no block to remove.');
+      console.log(removeRules(rulesFile, name) ? `Removed the ${name} rules from ${adapter.manifest.rulesFile}. Shared docs stay: they are agreed text.` : `${adapter.manifest.rulesFile} has no ${name} block.`);
+      return;
+    }
+    requireHuman('template use');
+    console.log(`Template: ${t.title}`);
+    // 1. the rules your agent reads
+    if (rulesFile) console.log(`  rules: ${addRules(rulesFile, t, peer)} in ${adapter.manifest.rulesFile} (between slopstream:template:${name} markers; \`template remove ${name}\` takes them out)`);
+    else console.log(`  rules: this agent has no rules file here, so put this in its instructions yourself:\n\n${t.rules.replace(/\{peer\}/g, peer ? `@${peer}` : 'the other person')}\n`);
+    // 2. the docs: proposed as v1, so nobody gets a doc they did not agree to
+    for (const d of t.docs) {
+      const rid = crypto.randomUUID();
+      updateOutbox(c, (list) => [...list, { rid, op: 'doc_seed', doc: d.name, text: d.text, template: name, ...(peer ? { peer } : {}), at: Date.now() }]);
+      process.stdout.write(`  doc "${d.name}": asking your chat to propose it (you may get a pop-up showing the file)...`);
+      let res = null;
+      for (let i = 0; i < 180 && !res; i++) { await new Promise((r) => setTimeout(r, 500)); res = readOutbox(c).find((x) => x.rid === rid && x.done); }
+      console.log('');
+      if (!res) { updateOutbox(c, (list) => list.filter((x) => x.rid !== rid)); console.log(`    not proposed: open this chat so its bridge is connected and the other person is online, then run: slopstream template use ${name}${peer ? ` @${peer}` : ''}`); continue; }
+      console.log(res.ok ? `    proposed. It becomes ${d.name} v1 when you both run: slopstream accept ${String(res.id || '').slice(0, 8)}` : `    not proposed: ${{ ambiguous_peer: 'more than one person is linked, so add @peer', exists: 'this doc already exists' }[res.error] || res.error}`);
+    }
+    // 3. commands you may want; printed, never run
+    const sug = suggestions(t, peer);
+    if (sug.length) console.log(`\nSuggested (not run; each is your decision):\n${sug.map((x) => '  ' + x).join('\n')}`);
     return;
   }
 }
