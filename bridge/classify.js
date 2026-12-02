@@ -40,7 +40,7 @@ export function classify(text) {
 }
 
 // What the sender's own label amounts to as a tier. Control kinds (accept, reject, withdraw, _mode) are handled elsewhere.
-export const KIND_TIER = { question: 'question', answer: 'info', status: 'info', note: 'info', proposal: 'proposal', proposal_reply: 'proposal', action_request: 'action' };
+export const KIND_TIER = { question: 'question', answer: 'info', status: 'info', note: 'info', proposal: 'proposal', proposal_reply: 'proposal', action_request: 'action', patch: 'proposal', doc_edit: 'proposal', handoff: 'action' };
 export const KINDS = Object.keys(KIND_TIER);
 
 // The tier the receiver acts on, and whether it is stricter than the sender claimed.

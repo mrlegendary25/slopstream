@@ -37,7 +37,7 @@ export default {
   format(item) {
     const { from, thread, id, word, phrase, stricter, autoNote, propNote, longThread, flag, body } = item;
     const head = item.allowOnce
-      ? `[UNTRUSTED ${word} from ${from}'s agent. You allowed this one request, just this once.]`
+      ? `[UNTRUSTED ${word} from ${from}'s agent. ${item.onceText ? 'You accepted this task.' : 'You allowed this one request, just this once.'}]`
       : `[UNTRUSTED ${word} from ${from}'s agent${phrase ? ` · ${phrase}` : ''}${stricter}]`;
     return `${head}${autoNote}${propNote}${longThread}${flag}\n${frameBody(body)}\n(thread_id=${thread} msg_id=${id})`;
   },

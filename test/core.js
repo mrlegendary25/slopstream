@@ -160,7 +160,7 @@ function world(env = {}, kv2 = newKv()) {
 
   const w = mk();
   const info = await get(w, '/v1/info');
-  check('/v1/info with client id', info.j.github === true && info.j.publicUrl === 'https://r.test' && info.j.protocol === 5 && info.j.minClientVersion === '');
+  check('/v1/info with client id', info.j.github === true && info.j.publicUrl === 'https://r.test' && info.j.protocol === 6 && info.j.minClientVersion === '');
   check('/v1/info without client id', (await get(mk({ GITHUB_CLIENT_ID: '' }), '/v1/info')).j.github === false);
   check('start without client id -> 404', (await post(mk({ GITHUB_CLIENT_ID: '' }), '/v1/auth/github/start', {})).status === 404);
 
@@ -180,7 +180,7 @@ function world(env = {}, kv2 = newKv()) {
   check('device label sanitized', w.kv.list('device:')[0][1].label === 'my laptop');
   check('no GitHub token stored anywhere', !JSON.stringify([...w.kv.m]).includes('gho-x'));
   const s1 = helloOn(w, 'dana', ok1.token);
-  check('device token authenticates a hello', last(s1, 'welcome')?.user === 'dana' && last(s1, 'welcome')?.protocol === 5);
+  check('device token authenticates a hello', last(s1, 'welcome')?.user === 'dana' && last(s1, 'welcome')?.protocol === 6);
   const s1b = helloOn(w, '', ok1.token);
   check('device token works without a user field', last(s1b, 'welcome')?.user === 'dana');
   const mismatch = helloOn(w, 'alice', ok1.token);
@@ -689,7 +689,7 @@ function world(env = {}, kv2 = newKv()) {
   check('hello without clientVersion is allowed when no minimum is set', last(hi(free.c2, {}), 'welcome')?.mode === 'admin');
   const infoOf = async (c2) => JSON.parse((await c2.handleHttp({ method: 'GET', path: '/v1/info', body: '', ip: '' })).body);
   const gi = await infoOf(g.c2);
-  check('/v1/info reports protocol 5, minClientVersion and requireE2E', gi.protocol === 5 && gi.minClientVersion === '0.3.0' && gi.requireE2E === false);
+  check('/v1/info reports protocol 6, minClientVersion and requireE2E', gi.protocol === 6 && gi.minClientVersion === '0.3.0' && gi.requireE2E === false);
 }
 
 // ---- T12: key directory (protocol 5) ----
@@ -831,6 +831,50 @@ function world(env = {}, kv2 = newKv()) {
   check('REQUIRE_E2E still routes encrypted messages', last(ea, 'ack')?.delivered === true && !!last(eb, 'msg'));
   const info = JSON.parse((await E.c2.handleHttp({ method: 'GET', path: '/v1/info', body: '', ip: '' })).body);
   check('/v1/info reports requireE2E true when set', info.requireE2E === true);
+}
+
+
+// ---- Phase 4a T3: protocol 6 (capabilities, bigger encrypted frames, a byte budget) ----
+{
+  const mk = (env = {}) => {
+    const k = new MemKV({ users: { alice: sha('ta'), bob: sha('tb') } });
+    const c2 = new RelayCore({ kv: k, config: configFromEnv({ IP_CONN_MAX: '1000', ...env }), now: () => clock });
+    const hi = (u, tok, chat, extra = {}) => { const c = new FakeConn(); c2.openConn(c, { ip: '5.5.5.5' }); c2.onMessage(c, JSON.stringify({ t: 'hello', v: 6, user: u, token: tok, ...(chat ? { chat } : {}), ...extra })); return c; };
+    const sy = (c, o) => c2.onMessage(c, JSON.stringify(o));
+    const a = hi('alice', 'ta'), b = hi('bob', 'tb');
+    sy(a, { t: 'pair_create', chat: 'web' }); const code = last(a, 'pair_code').code;
+    sy(b, { t: 'pair_accept', code, chat: 'api' }); sy(a, { t: 'pair_decision', code, ok: true });
+    return { c2, k, hi, sy };
+  };
+  const b64 = (n) => crypto.randomBytes(n).toString('base64url');
+  const frame = (o = {}) => ({ t: 'msg', id: 'big1', toKey: 'BBBBBBBBBBBBBBBB', contextId: 'big1', sentAt: clock, enc: b64(32), ct: b64(150 * 1024), ...o });
+  const W = mk();
+  const sa = W.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA', caps: ['att1', 'patch1'] });
+  const sb = W.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB', caps: ['att1', 'x'.repeat(20)] }); // invalid caps are dropped whole
+  check('caps validated and forwarded in members', JSON.stringify(last(sb, 'members')?.members?.[0]?.caps) === '["att1","patch1"]' && JSON.stringify(last(sa, 'welcome')?.members?.[0]?.caps) === '[]' && sb.meta.caps.length === 0, JSON.stringify(last(sb, 'members')));
+  W.sy(sa, frame());
+  check('v6 sender: 200 KiB encrypted frame delivered to a v6 peer', last(sa, 'ack')?.delivered === true && !!last(sb, 'msg'), JSON.stringify(last(sa, 'ack')));
+  const info = JSON.parse((await W.c2.handleHttp({ method: 'GET', path: '/v1/info', body: '', ip: '' })).body);
+  check('/v1/info has maxPayloadBytes', info.maxPayloadBytes === 262144 && last(sa, 'welcome')?.maxPayloadBytes === 262144);
+  const old = mk();
+  const oa = old.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA' }), ob = old.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB', v: 5 });
+  old.sy(oa, frame());
+  check('same frame to a v5 peer -> nack peer_too_old', last(oa, 'ack')?.reason === 'peer_too_old' && !last(ob, 'msg'), JSON.stringify(last(oa, 'ack')));
+  const v5 = old.hi('alice', 'ta', 'web2', { v: 5 }); // a v5 connection still gets the old limits
+  const big = new FakeConn(); old.c2.openConn(big, { ip: '6.6.6.6' }); old.c2.onMessage(big, JSON.stringify({ t: 'hello', v: 5, user: 'alice', token: 'ta' }));
+  old.c2.onMessage(big, JSON.stringify({ t: 'ping', pad: 'x'.repeat(70000) }));
+  check('v5 connection still closed above 65536', big.closed?.c === 1009);
+  const huge = new FakeConn(); old.c2.openConn(huge, { ip: '6.6.6.7' }); old.c2.onMessage(huge, JSON.stringify({ t: 'hello', v: 6, user: 'alice', token: 'ta' }));
+  old.c2.onMessage(huge, JSON.stringify({ t: 'ping', pad: 'x'.repeat(400000) }));
+  check('a v6 connection is closed above MAX_FRAME_BYTES', huge.closed?.c === 1009);
+  const B = mk({ RATE_BYTES_MAX: '300000', RATE_MAX: '100' });
+  const ba = B.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA' }); B.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB' });
+  B.sy(ba, frame({ id: 'b1', ct: b64(150 * 1024) })); const first = last(ba, 'ack');
+  B.sy(ba, frame({ id: 'b2', ct: b64(150 * 1024) }));
+  check('byte budget -> rate_limited_bytes (and the first one went through)', first.delivered === true && last(ba, 'ack')?.reason === 'rate_limited_bytes', JSON.stringify(last(ba, 'ack')));
+  const tooBig = mk({ MAX_PAYLOAD_BYTES: '1000' }); const ta = tooBig.hi('alice', 'ta', 'web', { keyId: 'AAAAAAAAAAAAAAAA' }); tooBig.hi('bob', 'tb', 'api', { keyId: 'BBBBBBBBBBBBBBBB' });
+  tooBig.sy(ta, frame({ ct: b64(9000) }));
+  check('a ciphertext over the payload cap is bad_message', last(ta, 'ack')?.reason === 'bad_message');
 }
 
 // ---- Phase 2.5: device versions and /v1/stats versions ----

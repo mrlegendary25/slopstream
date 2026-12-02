@@ -42,7 +42,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
+const wss = new WebSocketServer({ server, maxPayload: Math.max(64 * 1024, config.maxFrameBytes) });
 
 wss.on('connection', (ws, req) => {
   ws.isAlive = true;

@@ -3,9 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chatSettingsFile, defaultHome } from './config.js';
+import { ALLOW_TOKENS, DEFAULT_ALLOWED } from './attachments.js';
 
 // One person's mode in this chat (decision A2). `default` applies to everyone without an entry of their own in `peers`.
-export const MODE_DEFAULTS = { questions: 'approve', maxTurns: 4, dailyBudget: 30, snippetLines: 30, quietHours: null };
+export const MODE_DEFAULTS = { questions: 'approve', maxTurns: 4, dailyBudget: 30, snippetLines: 30, quietHours: null, attachTypes: DEFAULT_ALLOWED };
 export const QUESTION_MODES = ['off', 'approve', 'auto']; // loosest last: off declines by itself, approve asks you, auto answers by itself
 export const MODE_LIMITS = { maxTurns: [1, 50], dailyBudget: [0, 500], snippetLines: [0, 200] };
 export const QUIET_RE = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
@@ -16,6 +17,7 @@ export function cleanMode(m) {
   if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
   if (QUESTION_MODES.includes(m.questions)) out.questions = m.questions;
   for (const [k, [lo, hi]] of Object.entries(MODE_LIMITS)) if (Number.isInteger(m[k]) && m[k] >= lo && m[k] <= hi) out[k] = m[k];
+  if (Array.isArray(m.attachTypes) && m.attachTypes.every((t) => ALLOW_TOKENS.includes(t))) out.attachTypes = [...new Set(m.attachTypes)];
   if (m.quietHours === null || (typeof m.quietHours === 'string' && QUIET_RE.test(m.quietHours))) { if ('quietHours' in m) out.quietHours = m.quietHours; }
   return out;
 }
@@ -58,5 +60,6 @@ export function loosens(field, from, to) {
   if (field === 'questions') return QUESTION_MODES.indexOf(to) > QUESTION_MODES.indexOf(from);
   if (field === 'guard') return from === true && to === false;
   if (field === 'quietHours') return from !== null && to === null;
+  if (field === 'attachTypes') return (to || []).some((t) => !(from || []).includes(t));
   return to > from;
 }

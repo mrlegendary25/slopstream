@@ -51,4 +51,5 @@ Set `name`, `PUBLIC_URL` and `GITHUB_CLIENT_ID` in `wrangler.jsonc` first. The f
 | `AUDIT_TEXT` | `1` (`0` in `wrangler.jsonc`) | `0` keeps message text out of the audit log. |
 | `INVITE_TTL_MS` | 24 h | Invite lifetime. |
 | `MAX_TEXT`, `RATE_MAX`, `RATE_WINDOW_MS`, `MAX_GROUP_SIZE` | 8000, 30, 10 min, 3 | Message and group limits. |
+| `MAX_PAYLOAD_BYTES`, `MAX_FRAME_BYTES`, `RATE_BYTES_MAX` | 256 KiB, 384 KiB, 8 MiB | Protocol 6: largest encrypted message, largest frame, and encrypted bytes per link per window. Cloudflare's own WebSocket limit is 1 MiB. |
 | `MAX_OPEN_INVITES`, `MAX_DEVICES`, `MAX_LINKS` | 20 each / 50 | Per-user caps. |

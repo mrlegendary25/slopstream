@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { makeSecretStore } from './secrets.js';
 
 // Every function takes an optional `home` so one machine can host several independent
 // identities (that is how the solo `slopstream demo` works). Default: $SLOPSTREAM_HOME or ~/.slopstream.
-export const defaultHome = () => process.env.SLOPSTREAM_HOME || path.join(os.homedir(), '.slopstream');
+// A session built with its own `home` (tests that run two people in one process) answers with that folder for everything it does; everyone else gets the usual one.
+export const homeContext = new AsyncLocalStorage();
+export const defaultHome = () => homeContext.getStore() || process.env.SLOPSTREAM_HOME || path.join(os.homedir(), '.slopstream');
 export const configFile = (home = defaultHome()) => path.join(home, 'config.json');
 export const logFile = (home = defaultHome()) => path.join(home, 'log.jsonl');
 export const codexThreadFile = (chat, home = defaultHome()) => path.join(home, 'codex-threads', `${chat}.json`);

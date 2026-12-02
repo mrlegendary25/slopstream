@@ -169,7 +169,7 @@ export default {
     const { id, from, thread, word, phrase, stricter, autoNote, propNote, longThread, flag, body } = item;
     const t = boundThread(ctx.chat);
     if (item.allowOnce) {
-      const once = `[slopstream] Your user allowed this one request from ${from}'s agent, just this once:\n\n${frameBody(body)}\n\nDo it now. Send any result back with send_message (your user will approve it). This allowance covers only the request above.${flag}`;
+      const once = item.onceText || `[slopstream] Your user allowed this one request from ${from}'s agent, just this once:\n\n${frameBody(body)}\n\nDo it now. Send any result back with send_message (your user will approve it). This allowance covers only the request above.${flag}`;
       if (t && await pushToCodex(t, once, ctx.err)) { ctx.log({ dir: 'push', id, codexThread: t, ok: true, allowed: true }); return 'shown'; }
       return false;
     }

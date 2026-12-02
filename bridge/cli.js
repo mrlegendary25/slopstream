@@ -26,11 +26,13 @@ import { newInviteSecret, fragmentFor, saveInviteSecret, deleteInviteSecret, swe
 import { getPin, pin as setPin, markVerified, repin, hostOf } from './peers.js';
 import { verifyDeviceList, ikFingerprint, safetyNumber, joinProof, deviceCode, generateIdentity, generateDevice, keyId } from './crypto/keys.js';
 import { demoUp, demoStatus, demoPeer, demoDown } from './demo.js';
+import { runCollab, COLLAB_COMMANDS } from './cli-collab.js';
+import { ALLOW_TOKENS, clearFiles } from './attachments.js';
 
 const args = process.argv.slice(2);
 const yes = args.includes('--yes');
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 && i + 1 < args.length ? args[i + 1] : undefined; };
-const optVals = new Set(['peer', 'since', 'relay', 'agent', 'chat', 'home', 'a', 'b', 'c', 'port', 'dir', 'side', 'linger', 'to', 'relay-data', 'turns', 'budget', 'snippet-lines', 'quiet'].map(n => args.indexOf(`--${n}`)).filter(i => i >= 0).map(i => i + 1));
+const optVals = new Set(['peer', 'since', 'relay', 'agent', 'chat', 'home', 'a', 'b', 'c', 'port', 'dir', 'side', 'linger', 'to', 'relay-data', 'turns', 'budget', 'snippet-lines', 'quiet', 'limit', 'version', 'diff', 'template'].map(n => args.indexOf(`--${n}`)).filter(i => i >= 0).map(i => i + 1));
 const pos = args.filter((a, i) => !a.startsWith('--') && !optVals.has(i));
 const [cmd, ...rest] = pos;
 const die = (m) => { console.error(m); process.exit(1); };
@@ -357,13 +359,14 @@ async function main() {
       ws.close(); break;
     }
     case 'mode': {
-      // slopstream mode [chat] [@user] [questions approve|auto|off] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM|none] [guard on|off]
+      // slopstream mode [chat] [@user] [questions approve|auto|off] [attach code,text,...] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM|none] [guard on|off]
       const toks = [...rest]; let chat = null, peer = null; const patch = {}; let guard;
-      if (toks[0] && !toks[0].startsWith('@') && !['questions', 'guard'].includes(toks[0])) chat = toks.shift();
+      if (toks[0] && !toks[0].startsWith('@') && !['questions', 'guard', 'attach'].includes(toks[0])) chat = toks.shift();
       while (toks.length) {
         const t = toks.shift();
         if (t.startsWith('@')) peer = t.slice(1);
         else if (t === 'questions') { const v = toks.shift(); if (!QUESTION_MODES.includes(v)) die(`questions must be one of: ${QUESTION_MODES.join(', ')} (you gave "${v || ''}").`); patch.questions = v; }
+        else if (t === 'attach') { const v = (toks.shift() || '').split(',').filter(Boolean); const bad = v.filter((x) => !ALLOW_TOKENS.includes(x)); if (!v.length || bad.length) die(`attach takes a comma-separated list of: ${ALLOW_TOKENS.join(', ')} (you gave "${bad.join(',') || ''}").`); patch.attachTypes = [...new Set(v)]; }
         else if (t === 'guard') { const v = toks.shift(); if (!['on', 'off'].includes(v)) die(`guard must be on or off (you gave "${v || ''}").`); guard = v === 'on'; }
         else die(`I don't know what "${t}" means here.\n  → usage: slopstream mode [chat] [@user] [questions approve|auto|off] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM|none] [guard on|off]`);
       }
@@ -376,7 +379,7 @@ async function main() {
       if (peer !== null && !/^[a-zA-Z0-9._-]{1,40}$/.test(peer)) die(`"${peer}" is not a valid username.`);
       const settings = loadChatSettings(chat);
       const cur = modeFor(settings, peer || '');
-      const describe = (label, m) => `  ${label.padEnd(14)} questions ${m.questions}, up to ${m.maxTurns} turns, ${m.dailyBudget} automatic answers a day, ${m.snippetLines} code lines, quiet hours ${m.quietHours || 'none'}`;
+      const describe = (label, m) => `  ${label.padEnd(14)} questions ${m.questions}, up to ${m.maxTurns} turns, ${m.dailyBudget} automatic answers a day, ${m.snippetLines} code lines, quiet hours ${m.quietHours || 'none'}, files accepted: ${(m.attachTypes || []).join(',') || 'none'}`;
       if (!Object.keys(patch).length && guard === undefined) {
         console.log(`Modes for chat "${chat}" (tool guard ${settings.guard ? 'on' : 'off'}):`);
         console.log(describe('everyone else', modeFor(settings, '')));
@@ -499,6 +502,7 @@ async function main() {
         if (!n) { console.log('Nothing to delete: there is no local log.'); break; }
         if (!yes && !/^yes$/i.test((await ask(`Delete ${n} local log file${n > 1 ? 's' : ''} (every message you sent or received, with its text)? Type "yes": `)).trim())) { console.log('Nothing was deleted.'); break; }
         console.log(`Deleted ${clearLogs(home)} log file(s).`);
+        if (clearFiles(home)) console.log('Deleted the files other agents sent you (the files folder).');
         break;
       }
       if (args.includes('--relay')) {
@@ -640,6 +644,7 @@ async function main() {
       break;
     }
     default:
+      if (COLLAB_COMMANDS.has(cmd)) { await runCollab(cmd, rest, { die, ask, yes, opt, args, requireHuman, chatOf: () => readFolder(process.cwd())?.chat || defaultChat(process.cwd()) }); break; }
       console.log(`slopstream: your agent can ask mine.
 
 usage: slopstream <command>
@@ -651,6 +656,10 @@ usage: slopstream <command>
   deny <code>                        refuse such a request, or withdraw an invite nobody used
   links                              your links, and who is online in each
   mode [chat] [@user] questions approve|auto|off ...   what your agent may do by itself, per person (no arguments: show them)
+  threads [chat] [--all]             the conversations in this chat; thread <id> shows one, thread close|reopen <id>
+  patches [chat]                     patches other agents sent; patch <id> shows one, apply <id> [--check] applies it (you, not your agent)
+  handoffs [chat]                    tasks handed off to or from this chat, and their status
+  docs [chat]                        documents you and a peer agreed on; doc <name> [--version N] [--diff A..B], doc export|verify <name>
   proposals [chat]                   what your agent and a peer's agent have drafted; accept|reject|withdraw <id> decide (you, not your agent)
   decisions [chat]                   what you and others agreed
   digest [chat]                      what your agent answered or declined by itself since you last looked
