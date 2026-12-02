@@ -70,6 +70,7 @@ export default {
     digest: 'hook',
     responder: true,
     rulesFile: 'CLAUDE.md',
+    files: true,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: ['.mcp.json', 'CLAUDE.md', '.claude/settings.local.json'],
     scope: 'folder',
   },
@@ -169,7 +170,7 @@ export default {
   async deliver(item, ctx) {
     const { id, from, fromChat, thread, word, phrase, stricter, autoNote, propNote, longThread, flag, body } = item;
     if (item.allowOnce) {
-      const once = `[slopstream] Your user allowed this one request from ${from}'s agent, just this once:\n\n${frameBody(body)}\n\nDo it now. Send any result back with send_message (your user will approve it). This allowance covers only the request above.${flag}`;
+      const once = item.onceText || `[slopstream] Your user allowed this one request from ${from}'s agent, just this once:\n\n${frameBody(body)}\n\nDo it now. Send any result back with send_message (your user will approve it). This allowance covers only the request above.${flag}`;
       await ctx.channel(once, { from, from_chat: fromChat, thread_id: thread, msg_id: id, kind: 'action_allowed' });
       return 'shown';
     }

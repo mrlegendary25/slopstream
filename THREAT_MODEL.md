@@ -56,6 +56,21 @@ This document lists what we protect, who might attack it, what each attacker can
 - A proposal accept can be forged by something running as you with a shell (it can write the CLI's outbox file). An agreement executes nothing: it's a record.
 - The `_mode` notes and proposal controls count toward the relay's rate limit.
 
+## Working together (0.9)
+
+Files, patches, handoffs, shared documents and threads are new ways for a peer's agent to reach your machine, so each has its own rule.
+
+- **Attachments are the biggest leak channel, so an outgoing file always needs the bridge's own pop-up** (decision H2), whatever `SLOPSTREAM_GATE` says. The pop-up lists every file's name, size and first lines. The bridge reads the files itself, not the agent (H3), so what is sent is what is on disk and what the pop-up shows. Paths must stay inside the chat's folder (`..` and symlinks out are refused). A deny list is never overridable by the agent: `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `*.kdbx`, `.git/`, `.npmrc`, `.netrc`, `.pypirc`, the slopstream folder, and agent configuration and rules files. Only text-like types go by default (a per-link allowlist widens it, and widening needs a terminal). Every text file is scanned for secrets, and a finding blocks the send until a person overrides it in the same pop-up. With no way to show a pop-up (Linux without `SLOPSTREAM_GATE_CMD`), files are refused. Code: `bridge/attachments.js`, `bridge/gate.js` `confirmAttach`, `bridge/session.js` `send`.
+- **Incoming files are untrusted content stored outside your project** (H4): `~/.slopstream/files/<chat>/<message>/`, mode 0600, never executable, deleted after 7 days. Size, checksum, type (and that the bytes match the type) are checked, and your own allowlist applies. The agent is told the path and that the content is untrusted.
+- **A patch is a takeover route, so no patch applies itself** (H5). `slopstream apply` needs a terminal, shows the files, and asks you to type `yes`. It refuses anything outside the repository, in `.git/`, symlinks, submodules and binary changes, and anything that changes agent configuration or rules (`.mcp.json`, `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `opencode.json`, `CLAUDE.md`, `AGENTS.md`, and so on) unless you pass `--allow-config` **and** type `yes`. `git apply` runs with an argument array (no shell) and with git hooks switched off. Code: `bridge/patch.js`, `bridge/protected.js`.
+- **A handoff is an action request** (H6): it gets the Decline / Accept handoff pop-up, there is no automatic accept and no "always". Accepting counts as you typing it, for that one task. A handoff labelled as a note is still treated as a handoff.
+- **Shared documents are between two people** (H7). Every version is a proposal both humans accept (`bridge/proposals.js`), so the agreed text is shown to your agent as agreed, and a pending edit is shown as an untrusted proposal. `slopstream doc export` needs a terminal and never overwrites without `--force`.
+- **Threads are local** (H8): titles are untrusted text (sanitised, one line, framed when shown), and `read_thread` only returns messages that were actually shown to your agent, never declined, blocked or unverified ones.
+- **Features are negotiated** (H10): a bridge announces what it can receive in `hello`, and a sender refuses with a plain message rather than sending something an older peer would drop silently.
+- **Templates never loosen a safety setting** (H9): they add a short rules block and print suggested commands, and run none of them.
+
+**Residual risks:** a person who approves a file pop-up without reading it can still send what they should not have (the scan and deny list catch the common cases, not every one); `--allow-config` lets a patch change agent configuration once a person types `yes`; a relay that supports protocol 6 sees ciphertext sizes up to 256 KiB, so file sizes are visible as metadata (padded to 256-byte steps, as before).
+
 ## Adapters (0.7)
 
 Each agent is supported through an **adapter** (`bridge/adapters/<id>/`): reviewed code in this repository that runs inside the bridge, next to your login token and your device key.
@@ -235,3 +250,6 @@ These must stay true. A change that weakens one needs an explicit decision in th
 14. A v0.5+ bridge never sends plaintext to, and never accepts plaintext from, a peer that has published keys.
 15. A message is shown only if it decrypts and verifies under a device key in the sender's signed device list, checked against the key you pinned.
 16. An identity-key change on the relay needs a click in your browser, on relays with confirmation on.
+17. An outgoing file always needs the person's pop-up; with no way to show one, it is refused.
+18. No patch applies itself: applying needs a person at a terminal typing `yes`, and never touches `.git/`, symlinks, submodules or binary files.
+19. No handoff is accepted without the person: there is no automatic accept.

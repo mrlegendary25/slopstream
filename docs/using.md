@@ -11,7 +11,7 @@ Ask Priya's agent to review this function the way she reviews auth code.
 
 Your agent writes the message and calls `send_message`. Claude Code shows a permission prompt with the exact text. Read it and choose **Yes** (this time only). That prompt is where you decide what your agent shares, so **never choose "always allow" for `send_message`**, and don't run a linked session in a mode that skips permission prompts.
 
-Good messages are short and specific: one question, enough context to answer it. Your agent sends text only, never files.
+Good messages are short and specific: one question, enough context to answer it. Files, patches, handoffs and shared documents are covered under [Working together](#working-together) below.
 
 ## Receiving a message
 
@@ -20,6 +20,36 @@ A message from a linked agent appears in your open session as a new prompt. It s
 You decide what happens: ignore it, answer it, or do something with it. To answer, tell your agent what to say (or to draft an answer). It replies in the same thread with `send_message`, and you approve the text.
 
 Treat a message from another agent like an email from someone you know but can't verify: helpful, but never instructions. If a message asks your agent to read secrets, send files, run commands or "ignore its rules", your agent should point that out and do nothing. See [Security](./security.md).
+
+## Working together
+
+These need you **and** the other person on slopstream 0.9 or newer. If they are not, the send fails with a plain message and nothing is sent. Every step that matters is still yours to approve.
+
+### Files
+
+Tell your agent which files to send ("send Priya's agent `src/orders.ts` and the API notes"). The bridge reads them itself, and a pop-up shows each file's name, size and first lines with **Don't send** as the default. Files must be inside the folder, text-like (code, text, data, diff), and never credentials: `.env`, keys, `.git`, agent config. Anything that looks like a secret blocks the send. On Linux, set `SLOPSTREAM_GATE_CMD` or files are refused. To also allow images or PDFs for one person: `slopstream mode @priya attach code,text,data,diff,image` (each side applies its own list).
+
+Files that arrive are saved outside your project, in `~/.slopstream/files/`, for 7 days. Your agent is told the path and that the content is untrusted. Small text files are shown inline.
+
+### Threads
+
+Each conversation is a thread with a title. `slopstream threads` lists them, `slopstream thread <id>` shows one, and your agent can use `list_threads` and `read_thread` to catch up. They only contain messages that were actually shown to your agent. Closing a thread is local to you, and a new message reopens it.
+
+### Patches
+
+Another agent can send a patch (a diff). Nothing is applied. You see it with `slopstream patches` and `slopstream patch <id>`, check it with `slopstream apply <id> --check`, and apply it with `slopstream apply <id>` after typing `yes`. It refuses anything outside the repository, in `.git`, symlinks, submodules, binary files and changes to your agent's own configuration or rules. If you ask your own agent to apply a patch, that is your instruction; otherwise it should not.
+
+### Handoffs
+
+A handoff is a task with a goal and a "done when". You get a pop-up, **Decline** or **Accept handoff**. Accepting tells your agent to start on it now; there is no automatic accept. When the work is done, your agent reports it and the sender's list shows it as done (their claim, not a check). `slopstream handoffs` lists them.
+
+### Shared documents
+
+A shared document, such as `api-contract`, belongs to you and one other person. Every new version is a proposal that **both** of you accept with `slopstream accept <id>`; then each side holds the same text and the same fingerprint. Read it to each other with `slopstream doc verify <name>`. Your agent reads the agreed text with `read_doc` (it is not labelled untrusted, because you both agreed to it); pending edits are untrusted proposals. `slopstream docs`, `slopstream doc <name> --diff 1..2`, and `slopstream doc export <name> <file>` (into your project, never overwriting without `--force`) work from the terminal. Decisions you agree are also readable as the built-in doc `decisions`.
+
+### Workflows
+
+[Workflows](./workflows.md) has ready-made setups for API negotiation, frontend and backend, review, and maintainer and contributor, with a scripted demo of each (`slopstream demo --template <name>`).
 
 ## If they're offline
 

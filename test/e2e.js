@@ -14,10 +14,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'ss-e2e-'));
 const PORT = 18787;
 const RELAY = `ws://127.0.0.1:${PORT}`;
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep, waitFor } from './helpers.js';
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
-async function waitFor(fn, ms = 5000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await sleep(50); } return null; }
 
 const env = (home) => ({ ...process.env, SLOPSTREAM_HOME: path.join(TMP, home), SLOPSTREAM_ALLOW_NONINTERACTIVE: '1' });
 const cli = (home, ...a) => execFileSync('node', [path.join(ROOT, 'bridge/cli.js'), ...a], { env: env(home), encoding: 'utf8' });
@@ -81,8 +80,8 @@ check('declares claude/channel capability', !!caps?.experimental?.['claude/chann
 check('MCP server is named "slopstream" (this becomes the <channel source=...> tag)', H.client.getServerVersion()?.name === 'slopstream');
 check('agent instructions reference source="slopstream" and the untrusted-sender rules',
   /source="slopstream"/.test(H.client.getInstructions() || '') && /untrusted/i.test(H.client.getInstructions() || ''));
-check('agent tools are only send_message + link_status (no pairing/allowlist tools)',
-  (await H.client.listTools()).tools.map(t => t.name).sort().join() === 'link_status,send_message');
+check('agent tools are only messaging, threads and docs (no pairing/allowlist tools)',
+  (await H.client.listTools()).tools.map(t => t.name).sort().join() === 'link_status,list_docs,list_threads,read_doc,read_thread,send_message');
 check('both online -> peerOnline true', !!(await waitFor(async () => JSON.parse((await H.call('link_status')).text).peerOnline)));
 
 // 5. himnish -> aarush, with a forged-wrapper attempt

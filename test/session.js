@@ -13,10 +13,10 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-session-'));
 process.env.SLOPSTREAM_HOME = path.join(TMP, 'home'); // activity, digest and peer pins live here
 const { createSession } = await import('../bridge/session.js');
 const PORT = 18801;
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep, waitFor as waitForBase } from './helpers.js';
+const waitFor = (fn, ms = 8000) => waitForBase(fn, ms);
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
-async function waitFor(fn, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await sleep(50); } return null; }
 
 const dataDir = path.join(TMP, 'relay-data');
 const relay = spawn('node', [path.join(ROOT, 'relay/server.js')], { env: { ...process.env, PORT, DATA_DIR: dataDir }, stdio: ['ignore', 'pipe', 'inherit'] });

@@ -9,3 +9,7 @@
 - **Headless read-only mode:** `codex exec --sandbox read-only --ask-for-approval never --json -c mcp_servers={}` was written from the docs and **never run on a real Codex**. So `manifest.responder` is `false`: automatic answers are not offered with Codex until this is verified. (This is a deliberate tightening in 0.7.0; the `responder` block stays in the adapter so enabling it is one line.)
 - **Version:** `codex --version`.
 - **Windows and Linux:** `codex` is usually an npm `.cmd` shim on Windows (handled by `bridge/winbin.js`).
+
+## Files (Phase 4a)
+
+- **`files: true`.** Codex's sandbox allows reading files anywhere on the machine (writes are limited to the workspace), so the saved path is readable. From the documentation, not run on a real Codex in this phase.

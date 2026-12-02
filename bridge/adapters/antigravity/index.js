@@ -38,6 +38,7 @@ export default {
     digest: 'hook',
     responder: false,      // `plan` mode is not documented as enforced read-only, and there is no allowed-tools flag
     rulesFile: 'AGENTS.md',
+    files: false,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: ['.agents/mcp_config.json', '.agents/hooks.json', 'AGENTS.md'],
     scope: 'folder',
   },

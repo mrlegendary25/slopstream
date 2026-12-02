@@ -140,6 +140,9 @@ With GitHub login **and** a client secret, the relay asks each person to confirm
 | `AUDIT_MAX_BYTES` / `AUDIT_RETENTION_DAYS` | `10485760` / `30` | Node: when `audit.jsonl` is rotated, and how many days rotated files are kept. Cloudflare: only the retention applies
 | `AUDIT_TEXT` | `1` (`0` in `wrangler.jsonc`) | `0` keeps message text out of the audit log |
 | `MAX_TEXT` | `8000` | Max characters per message |
+| `MAX_PAYLOAD_BYTES` | `262144` | Protocol 6: max plaintext bytes of one encrypted message (files, patches and shared docs travel in it). Also reported by `/v1/info` as `maxPayloadBytes` |
+| `MAX_FRAME_BYTES` | `393216` | Protocol 6: largest WebSocket frame a v6 connection may send. Older connections keep 64 KiB. Keep it above `MAX_PAYLOAD_BYTES` × 4/3 × 4/3 plus a little |
+| `RATE_BYTES_MAX` | `8388608` | Encrypted bytes per link per rate window (8 MiB per 10 minutes) |
 | `MAX_GROUP_SIZE` | `3` | How many people one link can hold |
 | `RATE_MAX` / `RATE_WINDOW_MS` | `30` / `600000` | Max messages per link per window (10 minutes) |
 | `INVITE_TTL_MS` | `86400000` | How long an invite lasts (24 hours) |

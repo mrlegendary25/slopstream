@@ -13,6 +13,7 @@
 import { spawn } from 'node:child_process';
 
 const MAX_SHOWN = 1500;
+const prettySize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const CTRL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩]/g;
 const clean = (s) => String(s).replace(CTRL, '');
 const shorten = (s) => { const t = clean(s); return t.length > MAX_SHOWN ? t.slice(0, MAX_SHOWN) + `\n\n[... ${t.length - MAX_SHOWN} more characters not shown]` : t; };
@@ -97,6 +98,8 @@ function runPowerShellDialog(body, title, timeoutMs) {
 
 // The only two buttons an action request ever has. There is no "always" anywhere (decision A5).
 export const ACTION_CHOICES = ['Deny', 'Allow once'];
+// A handoff is an action request with its own wording. No automatic accept and no "always" (decision H6).
+export const HANDOFF_CHOICES = ['Decline', 'Accept handoff'];
 
 export function makeGate({ mode = 'off', cmd = '', timeoutSec = 120 } = {}) {
   let chain = Promise.resolve(); // one dialog at a time, in arrival order
@@ -104,27 +107,34 @@ export function makeGate({ mode = 'off', cmd = '', timeoutSec = 120 } = {}) {
   async function run(req) {
     const peer = clean(req.peer || 'your friend');
     const text = shorten(req.text || '');
-    if (cmd) return runCmd(cmd, { kind: req.kind, peer, text: clean(req.text || ''), ...(req.what ? { what: clean(req.what) } : {}), ...(req.kind === 'action' ? { choices: ACTION_CHOICES } : {}) }, (timeoutSec + 10) * 1000);
+    if (cmd) return runCmd(cmd, { kind: req.kind, peer, text: clean(req.text || ''), ...(req.what ? { what: clean(req.what) } : {}), ...(req.files ? { files: req.files.map((f) => ({ name: clean(f.name), size: f.size, preview: clean(f.preview || '') })) } : {}), ...(req.kind === 'action' ? { choices: ACTION_CHOICES } : {}), ...(req.kind === 'handoff' ? { choices: HANDOFF_CHOICES } : {}) }, (timeoutSec + 10) * 1000);
     const secret = req.kind === 'secret';
     const action = req.kind === 'action';
-    const outbound = req.kind === 'outbound' || secret;
-    const body = action
+    const attach = req.kind === 'attach';
+    const handoff = req.kind === 'handoff';
+    const outbound = req.kind === 'outbound' || secret || attach;
+    const fileLines = attach ? (req.files || []).map((f) => `• ${clean(f.name)} (${prettySize(f.size)})${f.preview ? `\n${clean(f.preview).split('\n').map((l) => '    ' + l).join('\n')}` : ''}`).join('\n') : '';
+    const body = handoff
+      ? `${peer}'s agent hands off a task:\n\n${text}\n\nThis is text from another person's AI agent. If you accept, your agent will start working on it now. Nothing is accepted in advance.`
+      : attach
+      ? `Your agent wants to send ${peer}'s agent this message and ${(req.files || []).length} file${(req.files || []).length === 1 ? '' : 's'}:\n\n${text}\n\nFiles (first lines of each):\n${fileLines}${req.what ? `\n\n⚠ This looks like it contains ${clean(req.what)}.` : ''}\n\n${req.what ? 'Send anyway?' : 'Send them?'}`
+      : action
       ? `${peer}'s agent asks your agent to:\n\n${text}\n\nThis is text from another person's AI agent. If you allow it, your agent will do this one thing, once. Nothing is allowed in advance.`
       : secret
       ? `Your agent wants to send what looks like ${clean(req.what || 'a secret')} to ${peer}'s agent.\n\nSend anyway?`
       : outbound
       ? `Your agent wants to send this message to ${peer}'s agent:\n\n${text}\n\nSend it?`
       : `${peer}'s agent sent this message (untrusted text from another AI agent):\n\n${text}\n\nLet your agent see it?`;
-    const title = action ? 'Slopstream: action request' : secret ? 'Slopstream: this message may contain a secret' : outbound ? 'Slopstream: approve outgoing message' : 'Slopstream: approve incoming message';
+    const title = handoff ? 'Slopstream: task handoff' : attach ? 'Slopstream: approve sending files' : action ? 'Slopstream: action request' : secret ? 'Slopstream: this message may contain a secret' : outbound ? 'Slopstream: approve outgoing message' : 'Slopstream: approve incoming message';
     let r;
     if (process.platform === 'darwin') {
       const args = [];
       for (const line of DIALOG_SCRIPT(timeoutSec)) args.push('-e', line);
-      args.push(body, title, action ? ACTION_CHOICES[0] : outbound ? "Don't send" : 'Decline', action ? ACTION_CHOICES[1] : secret ? 'Send anyway' : outbound ? 'Send' : 'Show to my agent');
+      args.push(body, title, handoff ? HANDOFF_CHOICES[0] : action ? ACTION_CHOICES[0] : outbound ? "Don't send" : 'Decline', handoff ? HANDOFF_CHOICES[1] : action ? ACTION_CHOICES[1] : (secret || (attach && req.what)) ? 'Send anyway' : outbound ? 'Send' : 'Show to my agent');
       r = await runOsascript(args, (timeoutSec + 15) * 1000);
     } else if (process.platform === 'win32') {
       // MessageBox only offers Yes/No, so the action is spelled out in the body instead of on the buttons.
-      const q = action ? 'Allow it once?  (Yes = allow once, No = deny)' : outbound ? 'Send it?  (Yes = send, No = do not send)' : 'Let your agent see it?  (Yes = show, No = decline)';
+      const q = handoff ? 'Accept the handoff?  (Yes = accept, No = decline)' : action ? 'Allow it once?  (Yes = allow once, No = deny)' : outbound ? 'Send it?  (Yes = send, No = do not send)' : 'Let your agent see it?  (Yes = show, No = decline)';
       r = await runPowerShellDialog(`${body}\n\n${q}`, title, (timeoutSec + 15) * 1000);
     } else {
       return { approved: false, via: 'unavailable', reason: 'native approval pop-ups only work on macOS and Windows. Set SLOPSTREAM_GATE_CMD to your own approver, or SLOPSTREAM_GATE=off to rely on the agent\'s own permission prompts.' };
@@ -148,6 +158,20 @@ export function makeGate({ mode = 'off', cmd = '', timeoutSec = 120 } = {}) {
     askAction(req) {
       if (!cmd && process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve({ approved: false, via: 'unavailable', reason: 'no way to ask a person here' });
       const p = chain.then(() => run({ ...req, kind: 'action' })).catch((e) => ({ approved: false, via: 'error', reason: String(e && e.message || e) }));
+      chain = p.then(() => {}, () => {});
+      return p;
+    },
+    // Outgoing files: always asked, whatever SLOPSTREAM_GATE says (decision H2). Where nothing can show a dialog, the answer is no.
+    confirmAttach(req) {
+      if (!cmd && process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve({ approved: false, via: 'unavailable', reason: 'no way to ask a person here' });
+      const p = chain.then(() => run({ ...req, kind: 'attach' })).catch((e) => ({ approved: false, via: 'error', reason: String(e && e.message || e) }));
+      chain = p.then(() => {}, () => {});
+      return p;
+    },
+    // A task handed to your agent by a peer's agent (decision H6): Decline, or Accept handoff.
+    askHandoff(req) {
+      if (!cmd && process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve({ approved: false, via: 'unavailable', reason: 'no way to ask a person here' });
+      const p = chain.then(() => run({ ...req, kind: 'handoff' })).catch((e) => ({ approved: false, via: 'error', reason: String(e && e.message || e) }));
       chain = p.then(() => {}, () => {});
       return p;
     },

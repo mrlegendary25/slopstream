@@ -2,9 +2,28 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.9.0] - 2026-12-02
+
+Working together: files, threads, patches, handoffs and shared documents, with every step that matters still decided by the people. Protocol 6, so the relay needs updating too.
 
 ### Added
+- **Attachments.** `send_message` takes files. The bridge reads them itself; every send needs its own pop-up (name, size, first lines), paths must stay inside the folder, credentials and agent config are never sent, text files are scanned for secrets, and only text-like types go by default (`slopstream mode @user attach ...` widens it per link). Received files are saved under `~/.slopstream/files/`, outside your project, for 7 days.
+- **Threads.** Titles travel with the first message; `slopstream threads` and `thread <id>`, and `list_threads` / `read_thread` for agents (only messages that were actually shown).
+- **Patches.** A `patch` message carries a diff; nothing applies itself. `slopstream patches`, `patch <id>`, `apply <id> [--check] [--allow-config]` and `dismiss <id>`. `apply` refuses `.git`, symlinks, submodules, binary changes and agent configuration, and runs git without a shell and without hooks.
+- **Handoffs.** A task with a goal and a "done when"; the receiving person accepts it in a pop-up (Decline or Accept handoff). `slopstream handoffs`.
+- **Shared documents.** Named, versioned docs between two people, each version agreed by both. `slopstream docs`, `doc <name> [--diff A..B]`, `doc export`, `doc verify` (same fingerprint on both screens), `read_doc` / `list_docs` for agents, and the built-in `decisions` doc.
+- **Workflow templates** (API negotiation, frontend and backend, review, maintainer and contributor): `slopstream template list|use|remove` and a scripted demo of each, `slopstream demo --template <name>`. See [Workflows](./docs/workflows.md).
+- **Conformance scenarios** S15 to S19 (attachment, patch, handoff, threads, docs), a `files` value in every adapter manifest, and two new columns in the supported-agents table. `slopstream chat` gets `/attach`, `/threads`, `/thread`, `/docs` and `/doc`.
+
+### Changed
+- **Protocol 6** on the relay: capabilities in `hello` (forwarded to the other members), encrypted frames of up to 256 KiB (`MAX_PAYLOAD_BYTES`, `MAX_FRAME_BYTES`), a per-link byte budget (`RATE_BYTES_MAX`) and `maxPayloadBytes` in `/v1/info`. Older bridges keep working exactly as before; a 0.9 bridge on an older relay turns the new features off with one notice.
+- A patch or doc edit whose text reads like an instruction is still a proposal, not an action request.
+
+### Fixed
+- The nightly vendor check reported "OpenCode not installed" on Linux (issue #19): Homebrew was put on the PATH after the install step. Install failures are now filed separately from vendor breaks (label `vendor-ci`).
+- A flaky Windows test: `test/autonomy.js` read the digest once instead of waiting for it, and the repeated `waitFor` helpers now live in `test/helpers.js`.
+
+### Also in this release (from the 3c work)
 - **Nightly vendor checks** (`.github/workflows/vendors.yml`): every night it installs each agent's latest release (Claude Code, Codex, OpenCode, Cursor, Antigravity), asks the agent's own CLI whether it still accepts what `slopstream init` writes, and opens an issue labelled `vendor-break` when something stops working. No model is called and no secret is used. Windows runs weekly.
 - **Opt-in smoke tests** with a real agent and model (`test/smoke/`, the "Agent smoke tests" workflow). They run only when started by hand, and cost something: see `test/smoke/README.md`.
 - **A prompt-injection benchmark** (`benchmark/`): a corpus of 35 hostile messages, a runner and scoring, with every agent measured raw and through Slopstream. Results are not published yet: see `benchmark/DISCLOSURE.md` for the 30-day vendor notice policy.

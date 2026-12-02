@@ -17,6 +17,7 @@ export default {
     digest: 'tool',                 // 'hook' (shown at the next prompt) | 'tool'
     responder: false,               // true only with a headless mode whose tool set is provably read-only
     rulesFile: null,                // e.g. 'GEMINI.md': where the safety rules block goes
+    files: false,                   // can the agent open a local file path it is given? Only claim true if RESEARCH.md backs it up
     configFiles: [],                // what install writes, relative to the folder
     scope: 'folder',                // 'global' if there is one config for the whole machine
   },

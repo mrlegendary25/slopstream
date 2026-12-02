@@ -30,7 +30,7 @@ jobs:
           - { agent: claude, install: 'npm install -g @anthropic-ai/claude-code' }
           - { agent: codex, install: 'npm install -g @openai/codex' }
           # npm's "opencode-ai" is still 1.x; version 2 (the config shape slopstream writes) ships through Homebrew.
-          - { agent: opencode, install: 'brew install anomalyco/tap/opencode-v2' }
+          - { agent: opencode, install: '{ [ -x /home/linuxbrew/.linuxbrew/bin/brew ] && eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; } ; brew install anomalyco/tap/opencode-v2' }
           - { agent: cursor, install: 'curl https://cursor.com/install -fsS | bash' }
           - { agent: antigravity, install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' }
     steps:
@@ -42,20 +42,23 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Install ${{ matrix.agent }} (latest)
-        run: ${{ matrix.install }}
-        continue-on-error: true   # a failed install is itself a finding: the check below reports "not installed"
       - name: Put the vendors' install folders on PATH
         run: |
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"; fi
+      - name: Install ${{ matrix.agent }} (latest)
+        id: install
+        run: ${{ matrix.install }}
+        continue-on-error: true   # a failed install is reported as "could not install" (label vendor-ci), not as a vendor break
       - name: Check
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
         run: |
           mkdir -p out
           node test/vendors/${{ matrix.agent }}.js > out/result.json 2> out/stderr.txt || true
           cat out/result.json
           # if the check script crashed without a result, still report that as a failure
-          node -e "const fs=require('fs');try{JSON.parse(fs.readFileSync('out/result.json','utf8'))}catch{fs.writeFileSync('out/result.json',JSON.stringify({id:process.argv[1],name:process.argv[1],ok:false,checks:[{name:'the check script produced a result',ok:false,detail:fs.readFileSync('out/stderr.txt','utf8').slice(-300)}]}))}" ${{ matrix.agent }}
+          node -e "const fs=require('fs');try{JSON.parse(fs.readFileSync('out/result.json','utf8'))}catch{fs.writeFileSync('out/result.json',JSON.stringify({id:process.argv[1],name:process.argv[1],ok:false,...(process.env.INSTALL_OUTCOME==='failure'?{installFailed:true}:{}),checks:[{name:'the check script produced a result',ok:false,detail:fs.readFileSync('out/stderr.txt','utf8').slice(-300)}]}))}" ${{ matrix.agent }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -85,15 +88,18 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Install ${{ matrix.agent }} (latest)
+        id: install
         run: ${{ matrix.install }}
         continue-on-error: true
       - name: Check
         shell: bash
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
         run: |
           mkdir -p out
           node test/vendors/${{ matrix.agent }}.js > out/result.json 2> out/stderr.txt || true
           cat out/result.json
-          node -e "const fs=require('fs');try{JSON.parse(fs.readFileSync('out/result.json','utf8'))}catch{fs.writeFileSync('out/result.json',JSON.stringify({id:process.argv[1],name:process.argv[1],ok:false,checks:[{name:'the check script produced a result',ok:false,detail:fs.readFileSync('out/stderr.txt','utf8').slice(-300)}]}))}" ${{ matrix.agent }}
+          node -e "const fs=require('fs');try{JSON.parse(fs.readFileSync('out/result.json','utf8'))}catch{fs.writeFileSync('out/result.json',JSON.stringify({id:process.argv[1],name:process.argv[1],ok:false,...(process.env.INSTALL_OUTCOME==='failure'?{installFailed:true}:{}),checks:[{name:'the check script produced a result',ok:false,detail:fs.readFileSync('out/stderr.txt','utf8').slice(-300)}]}))}" ${{ matrix.agent }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

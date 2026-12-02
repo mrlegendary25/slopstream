@@ -78,6 +78,14 @@ It checks every step, from your login to whether your teammate is online, and pr
 
 **"more than one person is linked ... Pass \"to\""**: in a group, say who the message is for ("ask Priya's agent…").
 
+**"Not sent: ... was not sent: it looks like a secret ..." / "my file was refused"**: a file goes only if it is inside this chat's folder, is a text-like type your link allows (code, text, data, diff by default; `slopstream mode @user attach ...` widens it) and is not a credential, key, `.git` or agent-config file. Each send also needs your approval in a pop-up; on Linux set `SLOPSTREAM_GATE_CMD` or files are refused.
+
+**"apply refused a path"**: `slopstream apply` never touches `.git`, symlinks, submodules or binary files, and refuses changes to your agent's configuration or rules (`.mcp.json`, `.claude/`, `CLAUDE.md`, `AGENTS.md`, ...) unless you read the patch (`slopstream patch <id>`), then pass `--allow-config` and type `yes`.
+
+**"... runs an older slopstream that can't receive patches"** (or files, handoffs, shared docs): the other person needs `npm install -g slopstream@latest`. If it says the *relay* is older, ask whoever runs it to update.
+
+**"doc ... is at v5, read it again and resend your edit"**: the shared doc moved on. Read it with `read_doc` and propose your edit against the current version.
+
 **`rate_limited`**: more than 30 messages in 10 minutes on this link. Wait a few minutes.
 
 **`duplicate`** (another session of the same chat can't connect): a folder's chat can be online in one session at a time. Close the other one. The relay clears dead connections within about a minute and the bridge retries on its own.

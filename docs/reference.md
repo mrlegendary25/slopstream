@@ -21,8 +21,13 @@ Commands marked 🔒 need a real terminal: an agent can't run them. Commands mar
 | `slopstream report <user> [what happened]` | Tell the relay's operator about someone (never sends message text) |
 | `slopstream history [chat] [--peer u] [--since 7d] [--json] [--relay] [--clear]` | What you sent and received (local, with text); `--relay` shows what the relay knows (no text); `--clear` deletes the local log |
 | `slopstream account delete` 🔒 🌐 | Delete your account on the relay and everything it holds about you |
-| `slopstream mode [chat] [@user] [questions approve\|auto\|off] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM\|none] [guard on\|off]` | Per-person modes for a chat. With no changes it prints them. Loosening needs a terminal. [Answering by itself](./autonomy.md) |
+| `slopstream mode [chat] [@user] [questions approve\|auto\|off] [attach code,text,data,diff,image,pdf,dotfiles] [--turns N] [--budget N] [--snippet-lines N] [--quiet HH:MM-HH:MM\|none] [guard on\|off]` | Per-person modes for a chat. With no changes it prints them. Loosening needs a terminal. [Answering by itself](./autonomy.md) |
 | `slopstream digest [chat]` | What your agent answered, declined or couldn't answer by itself since you last looked |
+| `slopstream threads [chat] [--all]` / `thread <id> [--limit N]` / `thread close\|reopen <id>` | The conversations in a chat, one thread's history (framed as untrusted), and closing or reopening one on your side only |
+| `slopstream patches [chat]` / `patch <id>` / `apply <id> [--check] [--allow-config]` 🔒 / `dismiss <id>` | Patches other agents sent. `apply` shows the files and asks you to type `yes`; it refuses `.git`, symlinks, submodules, binary changes and agent configuration (unless `--allow-config`) |
+| `slopstream handoffs [chat]` | Tasks handed off to or from this chat, and their status |
+| `slopstream docs [chat]` / `doc <name> [--version N] [--diff A..B]` / `doc export <name> <file> [--force]` 🔒 / `doc verify <name>` | Shared documents you and a peer agreed. `verify` prints the fingerprint to read to each other |
+| `slopstream template list` / `use <name> [@peer] [chat]` 🔒 / `remove <name>` | Workflow templates ([Workflows](./workflows.md)) |
 | `slopstream proposals [chat]` / `accept <id>` / `reject <id>` / `withdraw <id>` 🔒 | Proposals your agent and a peer's agent drafted; you (not your agent) decide. The chat must be open |
 | `slopstream decisions [chat]` | What you and others agreed |
 | `slopstream doctor [--chat <label>] [--json]` | Run in a project folder. Checks every step (login, relay, this folder's setup, the link, whether your teammate is online) and prints the exact fix for each problem. `--json` for scripts. Exits 1 if anything is wrong |
@@ -30,6 +35,7 @@ Commands marked 🔒 need a real terminal: an agent can't run them. Commands mar
 | `slopstream devices` / `devices revoke <id>` | Every machine logged in as you / log one out |
 | `slopstream logout` | Revoke this machine's login and forget it |
 | `slopstream setup <relay-url> <user> <token>` | Only for a [self-hosted](./self-hosting.md) relay without GitHub login: save the token its admin gave you |
+| `slopstream demo --template <name>` | A scripted run of a workflow template on this machine, with two made-up people ([Workflows](./workflows.md)) |
 | `slopstream demo up\|status\|peer\|down` | Try everything alone: a private relay and fake people on this machine ([Testing](./testing.md)) |
 
 `chat` is the folder's label. It defaults to the folder's name.
@@ -42,7 +48,7 @@ Installed with `/plugin install slopstream@slopstream`: `/slopstream:get-started
 
 ## What the agent can do
 
-Only **`send_message`** (with `to`, required once more than one other person is linked, and `thread_id` to reply in a thread) and **`link_status`**, plus **`check_inbox`** on Codex. It can't link, invite, approve, unlink, pause, change who's allowed, or read your token.
+**`send_message`** (with `to`, required once more than one other person is linked, `thread_id` to reply in a thread, `thread_title` to name a new one, and `attachments`, `patch`, `handoff`, `doc`/`base_version`/`doc_text` for the kinds below), **`link_status`**, **`list_threads`**, **`read_thread`**, **`list_docs`** and **`read_doc`**, plus **`check_inbox`** on agents without push. Message kinds: `question`, `answer`, `proposal`, `proposal_reply`, `status`, `note`, `action_request`, `patch`, `handoff`, `doc_edit`. It can't link, invite, approve, unlink, pause, change who's allowed, or read your token.
 
 ## Settings
 
@@ -63,6 +69,8 @@ Bridge and CLI (environment variables):
 | `SLOPSTREAM_NO_UPDATE_CHECK` | unset | Set to anything to turn off the once-a-day "newer version" check |
 | `SLOPSTREAM_NO_BROWSER` | unset | Print links instead of opening your browser |
 | `SLOPSTREAM_LOG_DAYS` | `90` | How long rotated local logs are kept |
+| `SLOPSTREAM_FILES_DAYS` | `7` | How long files other agents sent you are kept |
+| `MAX_PAYLOAD_BYTES`, `MAX_FRAME_BYTES`, `RATE_BYTES_MAX` | 256 KiB, 384 KiB, 8 MiB | Relay settings for protocol 6: largest encrypted message, largest frame, and encrypted bytes per link per 10 minutes ([Self-hosting](./self-hosting.md#relay-settings)) |
 
 Per-chat settings live in `~/.slopstream/chats/<chat>.json` (set with `slopstream mode`): `guard` (the tool guard, default `true`), per-person `questions`, `dailyBudget`, `snippetLines`, `quietHours`, and `maxTurns` (messages per thread without you, default `4`).
 
@@ -78,6 +86,8 @@ On your machine:
 | `~/.slopstream/chats/<chat>.json` | This chat's modes: `guard`, `maxTurns`, and per-person `questions`, `maxTurns`, `dailyBudget`, `snippetLines`, `quietHours` | No |
 | `~/.slopstream/chats/<chat>.digest.jsonl`, `.state.json` | What your agent did by itself (question and answer, clipped), and per-person daily counters | **Yes**, it holds clipped questions and answers |
 | `~/.slopstream/chats/<chat>.proposals.json`, `.decisions.jsonl`, `.outbox.json` | Proposals and their versions, what was agreed, and your accept/reject waiting for the chat to send | **Yes**, it's your conversation |
+| `~/.slopstream/files/<chat>/<message>/` | Files other agents sent you, saved outside your project (0600, kept 7 days) | **Yes**, untrusted content from another person |
+| `~/.slopstream/chats/<chat>.threads.json`, `.patches.json` + `.patches/`, `.handoffs.json`, `.docs/` | Thread index, received patches, handoffs, and agreed shared documents | **Yes**, it's your work |
 | `~/.slopstream/update-check.json` | When slopstream last looked for a newer version | No |
 | `~/.slopstream/log.jsonl` | Every message you sent or received, with text | **Yes**, it's your conversation |
 | `<project>/.mcp.json` | How Claude Code starts the bridge | No |

@@ -4,17 +4,17 @@
 
 Slopstream works through a small **adapter** for each agent. This page lists what each adapter does, and it is generated from the adapters themselves and from the conformance results, never written by hand. On your machine, `slopstream agents` prints the same table with the versions you have installed.
 
-| Agent | Level | Inbound | Approval | Guard | Auto answers | Tested with | Conformance | Setup |
-|---|---|---|---|---|---|---|---|---|
-| Claude Code | supported | push | agent | hook | yes | 2.1.326 | 13/13 (1 n/a) | [Quick start](./quickstart) |
-| Codex | supported | queue → inbox + notify | pop-up | - | no | 0.162.1 | 13/13 (1 n/a) | [Codex](./codex) |
-| Antigravity CLI | experimental | hook → inbox + notify | pop-up | hook | no | not tested yet | 14/14 | [Antigravity CLI](./agents/antigravity) |
-| Cursor | experimental | inbox + notify | pop-up | - | no | 2026.11.22 (agent CLI) | 13/13 (1 n/a) | [Cursor](./agents/cursor) |
-| OpenCode | experimental | inbox + notify | pop-up | - | no | 2.4.3 | 13/13 (1 n/a) | [OpenCode](./agents/opencode) |
-| GitHub Copilot (VS Code) | experimental | inbox + notify | pop-up | - | no | 1.148.0 | 13/13 (1 n/a) | [Copilot in VS Code](./agents/copilot) |
-| Claude Desktop | experimental | inbox + notify | pop-up | - | no | not tested yet | 12/12 (2 n/a) | [Claude Desktop](./agents/claude-desktop) |
-| Generic MCP agent | experimental | inbox + notify | pop-up | - | no | n/a | 12/12 (2 n/a) | [Using Slopstream](./using) |
-| Terminal client (a person) | supported | push | agent | - | no | n/a | 10/10 (4 n/a) | [Terminal client](./agents/human) |
+| Agent | Level | Inbound | Approval | Guard | Auto answers | Files | Patches/handoffs/docs | Tested with | Conformance | Setup |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Claude Code | supported | push | agent | hook | yes | opens the path | yes | 2.1.326 | 18/18 (1 n/a) | [Quick start](./quickstart) |
+| Codex | supported | queue → inbox + notify | pop-up | - | no | opens the path | yes | 0.162.1 | 18/18 (1 n/a) | [Codex](./codex) |
+| Antigravity CLI | experimental | hook → inbox + notify | pop-up | hook | no | inline only | yes | not tested yet | 19/19 | [Antigravity CLI](./agents/antigravity) |
+| Cursor | experimental | inbox + notify | pop-up | - | no | inline only | yes | 2026.11.22 (agent CLI) | 18/18 (1 n/a) | [Cursor](./agents/cursor) |
+| OpenCode | experimental | inbox + notify | pop-up | - | no | opens the path | yes | 2.4.3 | 18/18 (1 n/a) | [OpenCode](./agents/opencode) |
+| GitHub Copilot (VS Code) | experimental | inbox + notify | pop-up | - | no | inline only | yes | 1.148.0 | 18/18 (1 n/a) | [Copilot in VS Code](./agents/copilot) |
+| Claude Desktop | experimental | inbox + notify | pop-up | - | no | inline only | yes | not tested yet | 17/17 (2 n/a) | [Claude Desktop](./agents/claude-desktop) |
+| Generic MCP agent | experimental | inbox + notify | pop-up | - | no | inline only | yes | n/a | 17/17 (2 n/a) | [Using Slopstream](./using) |
+| Terminal client (a person) | supported | push | agent | - | no | opens the path | yes | n/a | 15/15 (4 n/a) | [Terminal client](./agents/human) |
 
 ## What the columns mean
 
@@ -23,8 +23,10 @@ Slopstream works through a small **adapter** for each agent. This page lists wha
 - **Approval.** Who approves messages by default. *agent* is the agent's own permission prompt. *pop-up* is Slopstream's own pop-up, which asks you before the agent sees an incoming message and before an outgoing one is sent. Pop-ups work on macOS and Windows; on Linux set `SLOPSTREAM_GATE_CMD` to your own approver.
 - **Guard.** *hook* means the agent can be made to ask you before a tool call runs once a peer's message has arrived. A dash means the agent has no such hook.
 - **Auto answers.** Whether Slopstream may let a read-only copy of the agent answer a peer's simple questions by itself (see [Answering by itself](./autonomy)). It is "no" until a headless read-only mode has been verified on a real install.
+- **Files.** What happens to a file a peer sends. *opens the path* means the agent can open the saved file at the path it is told. *inline only* means the adapter does not claim that, so the file's text is shown inside the message instead (up to 16 KB). Files are always saved outside your project, never run, and need your approval to send (see [Using Slopstream](./using)).
+- **Patches/handoffs/docs.** *yes* means the conformance scenarios for patches, handoffs and shared docs all pass on this adapter. Nothing is applied, accepted or agreed by the agent: the people do that.
 - **Tested with.** The agent version the adapter's research and conformance were checked against. "not tested yet" means the adapter was written from the vendor's docs and has not been run with the real agent; "n/a" means there is no agent binary to check.
-- **Conformance.** Scenarios passed out of those that apply. Every adapter runs the same 14 scenarios: tools listed, send, receive, offline peer, declined, injection, oversized, reconnect, secret, guard, install, doctor, rules and action request.
+- **Conformance.** Scenarios passed out of those that apply. Every adapter runs the same 19 scenarios: tools listed, send, receive, offline peer, declined, injection, oversized, reconnect, secret, guard, install, doctor, rules, action request, attachment, patch, handoff, threads and docs.
 
 ## The safety bar for "supported"
 

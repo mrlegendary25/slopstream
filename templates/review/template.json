@@ -1,0 +1,8 @@
+{
+  "name": "review",
+  "title": "Reviewer and author",
+  "description": "A reviewer's agent sends review comments as patches; the author's person applies them.",
+  "docs": [],
+  "rules": "## Workflow: review with {peer}\nOne side reviews, the other wrote the change.\n- Reviewer: send each suggested change as a patch (kind `patch`) in its own thread, `thread_title` = the file or topic. Explain the reason in `text`.\n- Author: your user reviews each patch with `slopstream patches` and applies it with `slopstream apply`. You never apply it yourself.\n- Use `list_threads` and `read_thread` to see which comments are still open.\n- Do not send files you were not asked to; each file send needs your user's approval in a pop-up.",
+  "suggest": []
+}

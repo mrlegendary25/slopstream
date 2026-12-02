@@ -13,7 +13,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-admin-'));
 const DATA = path.join(TMP, 'data');
 const PORT = 18797, URL_ = `http://127.0.0.1:${PORT}`;
 const STATS = 'stats-secret-' + Math.random().toString(36).slice(2), ADM = 'admin-secret-' + Math.random().toString(36).slice(2);
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep } from './helpers.js';
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
 const run = (args, env = {}) => { const r = spawnSync('node', [ADMIN, ...args], { env: { ...process.env, DATA_DIR: DATA, STATS_TOKEN: '', ADMIN_TOKEN: '', ...env }, encoding: 'utf8' }); return { code: r.status, out: r.stdout || '', err: r.stderr || '' }; };

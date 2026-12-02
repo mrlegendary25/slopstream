@@ -16,10 +16,9 @@ const TMP = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'ss-co
 const PORT = 18790;
 const RELAY = `ws://127.0.0.1:${PORT}`;
 const CLI = path.join(ROOT, 'bridge/cli.js');
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep, waitFor } from './helpers.js';
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
-async function waitFor(fn, ms = 5000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await sleep(50); } return null; }
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 
 // relay + two users
@@ -61,7 +60,7 @@ const C = await startBridge(homeC, 'cc', { SLOPSTREAM_AGENT: 'claude' });
 const X = await startBridge(homeX, 'xx', { SLOPSTREAM_AGENT: 'codex', SLOPSTREAM_GATE_CMD: gateSh, SLOPSTREAM_CODEX_BIN: fakeCodex });
 await waitFor(async () => (await C.status()).peerOnline);
 
-check('codex bridge tools: send_message, link_status, check_inbox', (await X.client.listTools()).tools.map(t => t.name).sort().join() === 'check_inbox,link_status,send_message');
+check('codex bridge tools: messaging, threads, docs and check_inbox (nothing that links or approves)', (await X.client.listTools()).tools.map(t => t.name).sort().join() === 'check_inbox,link_status,list_docs,list_threads,read_doc,read_thread,send_message');
 check('codex bridge does NOT claim the Claude channel capability', !X.client.getServerCapabilities()?.experimental?.['claude/channel']);
 const st0 = await C.status();
 check('relay tells each side which agent the other is using', st0.peerOnline === true);

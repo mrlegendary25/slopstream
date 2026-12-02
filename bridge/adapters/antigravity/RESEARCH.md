@@ -16,3 +16,7 @@
 - **Verified:** `agy` reads our workspace `.agents/hooks.json`. Its log says "loaded 1 named hooks from 1 hooks.json file(s)" in a set-up folder, and 0 elsewhere. So the file name, location and top-level shape are right.
 - **Not verified:** that `.agents/mcp_config.json` is loaded (`agy mcp list` printed "No MCP servers configured" for the workspace file; it may list only global servers, or load workspace servers only when a session starts), the real read-only tool names, `matcher: "*"`, and that the guard asks.
 - **Why not Gemini CLI:** Google ended free use of Gemini CLI on 2026-06-18 (it needs a paid API key now), so there is no Gemini CLI adapter. See https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/.
+
+## Files (Phase 4a)
+
+- **`files: false`.** Not verified that the agent can open a path outside the workspace, so the manifest does not claim it: files arrive inline (up to 16 KB) instead.

@@ -17,3 +17,7 @@
 - **Outbound from Desktop not tested yet.**
 - **Not tested:** whether Claude follows the safety rules (they only reach it through the MCP instructions), Windows and Linux.
 - **GUI note:** the config's `env` block is the only place settings can come from; the app does not pass your shell's environment.
+
+## Files (Phase 4a)
+
+- **`files: false`.** Claude Desktop has no file tool unless the user adds a filesystem MCP server, so it cannot open a path: files arrive inline (up to 16 KB) instead.

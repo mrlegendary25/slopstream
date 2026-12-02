@@ -16,7 +16,8 @@ import { invitePage, gonePage, landingPage, confirmPage, messagePage } from './h
 import { verifyDeviceList } from '../bridge/crypto/keys.js';
 import { isB64u } from '../bridge/crypto/b64u.js';
 
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
+const OLD_FRAME_MAX = 65536; // v5 and older connections, and everyone before they say hello
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // no i, l, o, 0, 1: hard to misread
 const ZOMBIE_MS = 75000;
 const AUTH_FAIL_MAX = 20;
@@ -64,6 +65,9 @@ const num = (v, d) => (v === undefined || v === null || String(v).trim() === '' 
 export function configFromEnv(env) {
   return {
     maxText: num(env.MAX_TEXT, 8000),
+    maxPayloadBytes: num(env.MAX_PAYLOAD_BYTES, 256 * 1024), // plaintext bytes of one encrypted message from a v6 bridge (files, patches, docs travel in it)
+    maxFrameBytes: num(env.MAX_FRAME_BYTES, 384 * 1024),     // largest websocket frame a v6 connection may send
+    rateBytesMax: num(env.RATE_BYTES_MAX, 8 * 1024 * 1024),  // encrypted bytes per link per window
     rateMax: num(env.RATE_MAX, 30), // msgs per link per window
     rateWindowMs: num(env.RATE_WINDOW_MS, 10 * 60 * 1000),
     ipConnMax: num(env.IP_CONN_MAX, 30),               // websocket opens per IP per minute
@@ -177,6 +181,7 @@ export class RelayCore {
     this.conns = new Map();   // conn id -> conn
     this.online = new Map();  // "user chat" -> conn id (session connections only)
     this.rate = new Map();    // linkId -> [timestamps]
+    this.rateBytes = new Map(); // linkId -> [[timestamp, bytes]]
     this.userRate = new Map(); // user -> [timestamps]
     this.ipOpens = new Map();  // ip -> [timestamps of websocket opens]
     this.lastRetentionSweep = 0;
@@ -207,7 +212,7 @@ export class RelayCore {
 
   onMessage(conn, raw) {
     if (!this.conns.has(conn.meta.id)) this.restoreConn(conn);
-    if (raw.length > 65536) return conn.close(1009, 'too big');
+    if (raw.length > (conn.meta.authed && conn.meta.v >= 6 ? this.config.maxFrameBytes : OLD_FRAME_MAX)) return conn.close(1009, 'too big');
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (m.t === 'ping') return conn.send({ t: 'pong' });
@@ -251,6 +256,10 @@ export class RelayCore {
       const fresh = arr.filter(t => now - t < this.config.rateWindowMs);
       if (fresh.length) this.rate.set(id, fresh); else this.rate.delete(id);
     }
+    for (const [id, arr] of this.rateBytes) {
+      const fresh = arr.filter(([t]) => now - t < this.config.rateWindowMs);
+      if (fresh.length) this.rateBytes.set(id, fresh); else this.rateBytes.delete(id);
+    }
     for (const [k, inv] of this.kv.list('invite:')) if (inv.exp < now) this.kv.del(k);
     for (const [k, d] of this.kv.list('devauth:')) if (d.exp < now) this.kv.del(k);
     for (const [k, o] of this.kv.list('oauth:')) if (o.exp < now) this.kv.del(k);
@@ -288,7 +297,7 @@ export class RelayCore {
     if (method === 'GET' && path === '/healthz') return json(200, { ok: true, protocol: PROTOCOL });
     if (method === 'GET' && path === '/v1/info') {
       const c = this.config;
-      return json(200, { protocol: PROTOCOL, github: !!c.githubClientId, confirmLinks: this.confirmEnabled(), requireE2E: c.requireE2E, publicUrl: c.publicUrl, minClientVersion: c.minClientVersion, maxGroupSize: c.maxGroupSize, inviteTtlSec: c.inviteTtlMs / 1000 });
+      return json(200, { protocol: PROTOCOL, github: !!c.githubClientId, confirmLinks: this.confirmEnabled(), requireE2E: c.requireE2E, publicUrl: c.publicUrl, minClientVersion: c.minClientVersion, maxGroupSize: c.maxGroupSize, inviteTtlSec: c.inviteTtlMs / 1000, maxPayloadBytes: c.maxPayloadBytes });
     }
     if (method === 'GET' && path.startsWith('/v1/invite/')) {
       const inv = this.getInvite(decodeURIComponent(path.slice('/v1/invite/'.length)));
@@ -697,7 +706,7 @@ export class RelayCore {
       .filter(m => !(m.user === user && m.chat === chat))
       .map(m => {
         const w = this.connOf(m.user, m.chat);
-        return { user: m.user, chat: m.chat, online: !!w, agent: w ? w.meta.agent : null, keyId: w ? w.meta.keyId || null : null };
+        return { user: m.user, chat: m.chat, online: !!w, agent: w ? w.meta.agent : null, keyId: w ? w.meta.keyId || null : null, caps: w ? w.meta.caps || [] : [] };
       });
   }
   // Push each currently-online member of `link` a fresh list of everyone else in it (membership or presence changed).
@@ -713,6 +722,16 @@ export class RelayCore {
     const arr = (this.userRate.get(user) || []).filter(t => now - t < this.config.rateWindowMs);
     if (arr.length >= this.config.userRateMax) { this.userRate.set(user, arr); return false; }
     arr.push(now); this.userRate.set(user, arr); return true;
+  }
+  // Encrypted bytes per link per window. The budget is spent only when the message passes the other checks, so a refused one costs nothing.
+  bytesOk(linkId, n) {
+    const now = this.now();
+    const arr = (this.rateBytes.get(linkId) || []).filter(([t]) => now - t < this.config.rateWindowMs);
+    const used = arr.reduce((a, [, b]) => a + b, 0);
+    this.rateBytes.set(linkId, arr);
+    if (used + n > this.config.rateBytesMax) return false;
+    arr.push([now, n]);
+    return true;
   }
   rateOk(linkId) {
     const now = this.now();
@@ -761,6 +780,8 @@ export class RelayCore {
     // Which kind of agent is behind this session (claude, codex, console...). Informational only.
     meta.agent = /^[a-z0-9_-]{1,20}$/.test(String(m.agent || '')) ? String(m.agent) : 'unknown';
     meta.v = Number(m.v) || 1;
+    // What this bridge can do beyond the basics, forwarded to the people it is linked with. Anything malformed is dropped whole.
+    meta.caps = Array.isArray(m.caps) && m.caps.length <= 16 && m.caps.every(c => typeof c === 'string' && /^[a-z0-9]{1,12}$/.test(c)) ? [...new Set(m.caps)] : [];
     meta.keyId = /^[A-Za-z0-9_-]{16}$/.test(String(m.keyId || '')) ? String(m.keyId) : null;
     meta.clientVersion = /^\d+\.\d+\.\d+/.test(String(m.clientVersion || '')) && String(m.clientVersion).length <= 20 ? String(m.clientVersion) : '0.0.0';
     const minV = this.config.minClientVersion;
@@ -768,7 +789,7 @@ export class RelayCore {
       conn.send({ t: 'error', code: 'upgrade_required', message: `this relay needs slopstream ${minV} or newer`, minVersion: minV });
       return conn.close(4010, 'upgrade required');
     }
-    const welcomeBase = { t: 'welcome', user: meta.user, protocol: PROTOCOL };
+    const welcomeBase = { t: 'welcome', user: meta.user, protocol: PROTOCOL, maxPayloadBytes: this.config.maxPayloadBytes };
 
     if (!m.chat) { meta.mode = 'admin'; conn.saveMeta(); return conn.send({ ...welcomeBase, mode: 'admin' }); }
 
@@ -1228,7 +1249,7 @@ export class RelayCore {
     const encrypted = m.enc !== undefined || m.ct !== undefined;
     let text = '';
     if (encrypted) {
-      const maxCt = this.config.maxText * 4 + 4096;
+      const maxCt = conn.meta.v >= 6 ? Math.ceil(this.config.maxPayloadBytes * 4 / 3) + 8192 : this.config.maxText * 4 + 4096;
       if (!isB64u(m.enc, 32) || typeof m.ct !== 'string' || !m.ct || m.ct.length > maxCt || !/^[A-Za-z0-9_-]+$/.test(m.ct)
         || !/^[A-Za-z0-9_-]{16}$/.test(String(m.toKey || '')) || !Number.isSafeInteger(m.sentAt) || typeof m.id !== 'string' || !m.id || m.id.length > 64) return nack('bad_message');
     } else {
@@ -1239,6 +1260,7 @@ export class RelayCore {
     }
     if (!this.rateOk(link.id)) { this.audit({ ev: 'rate_limited', user, linkId: link.id }); return nack('rate_limited'); }
     if (!this.userRateOk(user)) { this.audit({ ev: 'rate_limited_user', user }); return nack('rate_limited_user'); }
+    if (encrypted && !this.bytesOk(link.id, m.ct.length)) { this.audit({ ev: 'rate_limited_bytes', user, linkId: link.id }); return nack('rate_limited_bytes'); }
 
     const others = this.otherMembers(link, user, chat);
     let target;
@@ -1251,6 +1273,7 @@ export class RelayCore {
     if (encrypted) {
       // Delivered only to the device key the sender encrypted for. If the peer's session now runs on another device, say so (and
       // hand over the fresh member list), so the sender can look up the new key and try again.
+      if (m.ct.length > this.config.maxText * 4 + 4096 && pw.meta.v < 6) return nack('peer_too_old'); // a bigger frame than a v5 bridge accepts
       if (pw.meta.v < 5 || pw.meta.keyId !== m.toKey) return conn.send({ t: 'ack', id: m.id, delivered: false, reason: 'device_changed', members: this.otherMembers(link, user, chat) });
       pw.send({ t: 'msg', id: m.id, from: user, fromChat: chat, fromKey: conn.meta.keyId, fromAgent: conn.meta.agent, contextId: String(m.contextId || m.id), sentAt: m.sentAt, toKey: m.toKey, enc: m.enc, ct: m.ct });
       this.audit({ ev: 'msg', linkId: link.id, from: user, to: target.user, id: m.id, encrypted: true, bytes: m.ct.length });

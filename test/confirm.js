@@ -18,10 +18,10 @@ const TMP = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'ss-co
 const GH_PORT = Number(process.env.GH_PORT || 18796), PORT = 18797;
 const RELAY = process.env.RELAY_URL || `ws://127.0.0.1:${PORT}`;
 const HTTP = RELAY.replace(/^ws/, 'http');
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep, waitFor as waitForBase } from './helpers.js';
+const waitFor = (fn, ms = 15000) => waitForBase(fn, ms);
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
-async function waitFor(fn, ms = 15000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await sleep(50); } return null; }
 
 const fake = await startFakeGitHub(GH_PORT);
 const relay = process.env.RELAY_URL ? null : spawn('node', [path.join(ROOT, 'relay/server.js')], {
@@ -92,7 +92,7 @@ const linksOf = async (n) => { const c = raw(n); await c.ready(); c.send({ t: 'l
 // ---- logins ----
 for (const n of ['alice', 'bob', 'carol']) check(`${n} logs in`, (await login(n)).code === 0);
 const info = await (await fetch(`${HTTP}/v1/info`)).json();
-check('/v1/info reports confirmLinks true and protocol 5', info.confirmLinks === true && info.protocol === 5, JSON.stringify(info));
+check('/v1/info reports confirmLinks true and protocol 6', info.confirmLinks === true && info.protocol === 6, JSON.stringify(info));
 
 // ---- 1-2. the real CLI flow: link + join, one browser click each ----
 const pA = proj('A'), pB = proj('B');

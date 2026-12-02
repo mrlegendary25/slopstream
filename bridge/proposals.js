@@ -24,7 +24,8 @@ export function reduce(state, event) {
     if (state) return err('exists');
     if (!event.peer || event.peer === by) return err('bad_parties');
     const v = { n: 1, author: by, text: event.text, hash: hashText(event.text), at: event.at || 0 };
-    return { ok: true, state: { id: event.id, me: event.me, parties: [by, event.peer], originator: by, title: titleOf(event.text), status: 'proposed', versions: [v], accepts: {}, createdAt: event.at || 0 } };
+    const doc = event.doc && typeof event.doc.name === 'string' ? { name: event.doc.name, base: event.doc.base } : null; // an edit of a shared doc is a proposal about its next version
+    return { ok: true, state: { id: event.id, me: event.me, parties: [by, event.peer], originator: by, title: doc ? `doc ${doc.name}: v${doc.base} → v${doc.base + 1}` : titleOf(event.text), status: 'proposed', versions: [v], accepts: {}, createdAt: event.at || 0, ...(doc ? { doc } : {}) } };
   }
   if (!state) return err('unknown');
   if (!state.parties.includes(by)) return err('not_a_party');

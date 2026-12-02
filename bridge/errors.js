@@ -20,6 +20,8 @@ export const ERRORS = {
   internal: { msg: 'The relay hit an unexpected error.', fix: 'Try again in a moment. If it keeps happening, run: slopstream doctor' },
   rate_limited: { msg: 'You are sending too fast.', fix: 'Wait a few seconds, then try again.' },
   rate_limited_user: { msg: 'You are sending too many messages across all your links.', fix: 'Wait a few minutes, then try again.' },
+  rate_limited_bytes: { msg: 'You have sent as much data as this link allows for now.', fix: 'Wait a few minutes, or send smaller files.' },
+  peer_too_old: { msg: 'The other side runs an older slopstream that cannot receive something this big.', fix: 'Ask them to update: npm install -g slopstream@latest' },
   suspended: { msg: 'This account has been suspended on the relay.', fix: 'If you think this is a mistake, open an issue at https://github.com/mrlegendary25/slopstream/issues.' },
   too_many_pending: { msg: 'You already have 5 requests waiting for approval.', fix: 'Wait for answers, or ask the others to approve or deny.' },
   new_account_limit: { msg: 'New accounts have lower limits for their first days.', fix: 'Try again after the date in the message, or ask someone you know to invite you.' },

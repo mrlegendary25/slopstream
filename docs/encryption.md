@@ -56,7 +56,9 @@ HPKE (RFC 9180), **auth mode**, one context per message, sequence number 0:
 - KEM `0x0020` DHKEM(X25519, HKDF-SHA256), KDF `0x0001` HKDF-SHA256, AEAD `0x0003` ChaCha20-Poly1305, mode `0x02`.
 - `info = "slopstream-msg-v1"`.
 - Header `H = {v:1, id, linkId, contextId, sentAt, from:{user,chat,keyId}, to:{user,chat,keyId}}`, and `aad = canonical(H)`.
-- Plaintext `canonical({v:1, text, meta:{hop,label}})`, padded with `0x00` to a multiple of 256 bytes. The receiver strips trailing zeros (canonical JSON ends in `}`, so that is unambiguous).
+- Plaintext `canonical({v:1, text, meta:{hop,label}, kind?, ext?, att?})`, padded with `0x00` to a multiple of 256 bytes. The receiver strips trailing zeros (canonical JSON ends in `}`, so that is unambiguous).
+- `att` (protocol 6) is a list of at most 8 files `{name, type, size, sha256, data}` with `data` in base64url. The whole payload is at most `MAX_PAYLOAD_BYTES` (256 KiB by default); `text` stays at most 8000 characters, so anything big always travels in `att`. A receiver checks each file's size and `sha256` against its `data`, applies its own type allowlist, and drops (and says so) any file that does not match. Unknown payload fields are ignored by older receivers, which is why a sender only uses `att`, `patch`, `handoff` and `doc_edit` with a peer that announced it can receive them (the `caps` below).
+- **Protocol 6 frames.** A v6 connection may send frames up to `MAX_FRAME_BYTES` (384 KiB) and an encrypted `ct` of up to `ceil(MAX_PAYLOAD_BYTES * 4/3) + 8192` characters; older connections keep 64 KiB. A large frame to a v5 recipient is refused as `peer_too_old`. The relay also keeps a byte budget per link (`RATE_BYTES_MAX`, 8 MiB per 10 minutes). `hello` carries `caps` (at most 16 short names such as `att1`, `patch1`, `hand1`, `doc1`, `thr1`), which the relay forwards to the other members; it never reads or stores anything else about them.
 
 **Sender** (`frameFor`): needs the recipient's device key from the recipient's *verified* signed list, matched to the `keyId` the relay says the recipient's chat is connected with. `(enc, ct) = SealAuth(pkR, skS = own DK, info, aad, pt)`. The frame is `{t:'msg', id, to, toKey, contextId, sentAt, enc, ct}`.
 
@@ -65,7 +67,7 @@ HPKE (RFC 9180), **auth mode**, one context per message, sequence number 0:
 2. `toKey` is our own device key id; `|now - sentAt| <= 10 min`; the id is not in the seen-set (15 minutes, kept on disk).
 3. The sender's signed list verifies against the pin, and contains `fromKey`.
 4. The header is **rebuilt from our own state plus what the relay forwarded**: `to` is us (our user, our chat, our keyId), `linkId` is the link this bridge is in, `from` is `{from, fromChat, fromKey}` as forwarded. Never from anything inside the ciphertext.
-5. `OpenAuth(enc, skR, pkS, info, aad, ct)`, then the payload must parse, have a valid `meta`, and a text of at most 8000 characters.
+5. `OpenAuth(enc, skR, pkS, info, aad, ct)`, then the payload must parse, have a valid `meta`, a text of at most 8000 characters, and (if present) a well-formed `att` list.
 6. Only then is the id recorded as seen, and the message goes through the normal pipeline (approval, untrusted wrapper, tool guard).
 
 A failure drops the message, logs the reason locally, sends the sender a `failed` receipt (not if the message was already accepted), and tells the person once per peer per hour that "a message from X could not be verified and was dropped".

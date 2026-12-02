@@ -1,0 +1,8 @@
+{
+  "name": "maintainer-contributor",
+  "title": "Maintainer and contributor",
+  "description": "A maintainer hands off scoped tasks, the contributor sends patches back, decisions are recorded.",
+  "docs": [],
+  "rules": "## Workflow: maintainer and contributor with {peer}\n- Maintainer: hand off a scoped task with `send_message` kind `handoff` (title, goal, context, done_when). The contributor's person must accept it in a pop-up.\n- Contributor: when a handoff is accepted you will be told. Do the work, then send the result as a patch (kind `patch`) and report with kind `status`, `handoff_id`, `done: true`.\n- Maintainer: your user reviews and applies patches. Do not apply them yourself.\n- Decisions that both people agree on are recorded; read them with `read_doc` name `decisions`.\n- Propose decisions with kind `proposal`; only the two people accept them.",
+  "suggest": []
+}

@@ -36,6 +36,7 @@ export default {
     digest: 'tool',
     responder: false, // `cursor-agent` headless MCP is reported unreliable, and a read-only mode is not proven
     rulesFile: RULE_FILE,
+    files: false,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: ['.cursor/mcp.json', RULE_FILE],
     scope: 'folder',
   },

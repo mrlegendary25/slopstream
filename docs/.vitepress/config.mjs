@@ -25,6 +25,7 @@ export default defineConfig({
           { text: 'Why Slopstream', link: '/why' },
           { text: 'Quick start', link: '/quickstart' },
           { text: 'Using Slopstream', link: '/using' },
+          { text: 'Workflows', link: '/workflows' },
         ],
       },
       {

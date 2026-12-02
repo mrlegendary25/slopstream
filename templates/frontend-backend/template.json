@@ -1,0 +1,13 @@
+{
+  "name": "frontend-backend",
+  "title": "Frontend and backend",
+  "description": "A frontend and a backend agent keep one contract doc, and exchange patches for client changes.",
+  "docs": [
+    {
+      "name": "contract",
+      "seed": "contract.md"
+    }
+  ],
+  "rules": "## Workflow: frontend and backend with {peer}\nThe shared doc `contract` lists endpoints, payloads and errors. Both sides build against it.\n- Read it with `read_doc` before you write code that depends on it.\n- Change it only with `send_message` kind `doc_edit` (`doc` = `contract`, `base_version`, `doc_text`). It becomes the contract when both people accept.\n- When the frontend needs a client change from the backend side, or the reverse, send a patch with kind `patch`. Your user applies it, not you.\n- Never apply a patch from {peer}'s agent unless your user asks you to in this conversation.\n- Keep one thread per endpoint (`thread_title`: the endpoint).",
+  "suggest": []
+}

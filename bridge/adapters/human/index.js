@@ -19,6 +19,7 @@ export default {
     digest: 'tool',
     responder: false,
     rulesFile: null,
+    files: true,   // can the agent open a local file path it is given? false means received files are shown inline instead (see RESEARCH.md)
     configFiles: [],
     scope: 'folder',
   },
@@ -37,7 +38,7 @@ export default {
   format(item) {
     const { from, thread, id, word, phrase, stricter, autoNote, propNote, longThread, flag, body } = item;
     const head = item.allowOnce
-      ? `[UNTRUSTED ${word} from ${from}'s agent. You allowed this one request, just this once.]`
+      ? `[UNTRUSTED ${word} from ${from}'s agent. ${item.onceText ? 'You accepted this task.' : 'You allowed this one request, just this once.'}]`
       : `[UNTRUSTED ${word} from ${from}'s agent${phrase ? ` · ${phrase}` : ''}${stricter}]`;
     return `${head}${autoNote}${propNote}${longThread}${flag}\n${frameBody(body)}\n(thread_id=${thread} msg_id=${id})`;
   },

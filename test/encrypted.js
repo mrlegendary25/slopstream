@@ -27,10 +27,10 @@ const CLI = path.join(ROOT, 'bridge/cli.js');
 const TMP = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'ss-enc-'));
 const GH_PORT = 18815, PORT = 18813;
 const RELAY = `ws://127.0.0.1:${PORT}`, HTTP = RELAY.replace(/^ws/, 'http');
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+import { sleep, waitFor as waitForBase } from './helpers.js';
+const waitFor = (fn, ms = 15000) => waitForBase(fn, ms);
 let pass = 0, fail = 0;
 const check = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`); };
-async function waitFor(fn, ms = 15000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await sleep(50); } return null; }
 
 const fake = await startFakeGitHub(GH_PORT);
 const relay = spawn('node', [path.join(ROOT, 'relay/server.js')], {
