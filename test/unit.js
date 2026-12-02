@@ -525,5 +525,13 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
   check('proposals: titleOf trims and shortens', titleOf('\n  hello   world \nmore') === 'hello world' && titleOf('x'.repeat(100)).length === 70);
 }
 
+{
+  const wf = fs.readFileSync(new URL('../.github/workflows/vendors.yml', import.meta.url), 'utf8').split('\n');
+  const idx = (re) => wf.findIndex((l) => re.test(l));
+  const pathStep = idx(/Put the vendors' install folders on PATH/), installStep = idx(/- name: Install \$\{\{ matrix\.agent \}\}/);
+  check('vendors.yml puts install folders on PATH before installing', pathStep > 0 && installStep > pathStep, `${pathStep} ${installStep}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+

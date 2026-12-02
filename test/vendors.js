@@ -91,6 +91,22 @@ fs.writeFileSync(ghComments, JSON.stringify({ body: 'x', comments: [{ body: 'Pas
 x = rep();
 check('and not twice', !x.calls.some((c) => c[1] === 'comment') && x.code === 0, JSON.stringify(x.calls));
 
+// ---- an install that failed is our CI, not a vendor break ----
+fs.rmSync(ghState, { force: true }); fs.rmSync(ghComments, { force: true });
+put('vendor-opencode-ubuntu-latest', { id: 'opencode', name: 'OpenCode', version: null, testedVersion: '2.4.3', ok: false, skipped: true, installFailed: true, checks: [{ name: 'agent is installed', ok: false, detail: 'OpenCode was not found' }] });
+x = rep();
+check('an install failure is filed as vendor-ci with its own title, not vendor-break', x.code === 1 && x.calls.some((c) => c[0] === 'issue' && c[1] === 'create' && c.includes('vendor-ci') && !c.includes('vendor-break') && c[c.indexOf('--title') + 1] === 'Vendor check could not install OpenCode'), JSON.stringify(x.calls));
+fs.writeFileSync(ghState, JSON.stringify([{ number: 9, title: 'Vendor check could not install OpenCode' }]));
+put('vendor-opencode-ubuntu-latest', res(true, '2.9.2'));
+x = rep();
+check('an open vendor-ci issue gets "passing again" when the install works', x.code === 0 && x.calls.some((c) => c[1] === 'comment' && c[2] === '9' && /Passing again on 2\.9\.2/.test(c[c.indexOf('--body') + 1])), JSON.stringify(x.calls));
+put('vendor-opencode-ubuntu-latest', { ...res(false, '2.9.2'), installFailed: false });
+fs.rmSync(ghState, { force: true });
+x = rep();
+check('a real failure is still vendor-break even when other results exist', x.calls.some((c) => c[1] === 'create' && c.includes('vendor-break')), JSON.stringify(x.calls));
+r = run('codex', { SLOPSTREAM_CODEX_BIN: path.join(TMP, 'no-such-codex'), INSTALL_OUTCOME: 'failure' });
+check('a check run after a failed install marks its result installFailed', r.j?.installFailed === true, r.raw);
+
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

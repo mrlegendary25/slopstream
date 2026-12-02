@@ -33,6 +33,7 @@ export function sandbox(adapterId, chat = 'vendorcheck') {
 export async function runVendor({ id, bin, checks, version }) {
   const adapter = getAdapter(id);
   const result = { id, name: adapter.name, version: version || null, testedVersion: adapter.manifest.testedVersion, ok: true, skipped: false, checks: [] };
+  if (process.env.INSTALL_OUTCOME === 'failure') result.installFailed = true; // set by the workflow: the install step itself failed, so this is our CI, not a vendor break
   if (!bin) {
     result.skipped = true; result.ok = false; result.checks.push({ name: 'agent is installed', ok: false, detail: `${adapter.name} was not found (set SLOPSTREAM_${id.toUpperCase().replace(/-/g, '_')}_BIN, or install it)` });
     console.log(JSON.stringify(result, null, 2)); process.exit(2);
