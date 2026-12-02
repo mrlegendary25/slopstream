@@ -653,7 +653,10 @@ async function deliverInbound(m) {
   const id = ident(m.id);
   const phrase = labelPhrase(m.meta, from);
   const isHandoff = m.msgKind === 'handoff' || (m.msgKind !== 'status' && (!!m.ext?.handoff_id || (/^Handoff: .+\n+Goal: /m.test(rawText) && /Done when:/.test(rawText)))); // a handoff labelled as a note is still a handoff
-  const eff = isHandoff ? { ...a.eff, tier: 'action', stricter: a.eff.tier !== 'action' || a.eff.stricter } : a.eff; // the stricter of the sender's label and our own reading
+  // A patch or a doc edit carries its content in an attachment; its text only describes it ("fix pagination in /v1/orders"), so reading like an order does not make it an action request.
+  // It stays a proposal: nothing is applied or agreed without the people, and the text reaches the agent framed as untrusted either way.
+  const structured = (m.msgKind === 'patch' || m.msgKind === 'doc_edit') && !!m.att?.length;
+  const eff = isHandoff ? { ...a.eff, tier: 'action', stricter: a.eff.tier !== 'action' || a.eff.stricter } : structured ? { ...a.eff, tier: 'proposal', stricter: false } : a.eff; // the stricter of the sender's label and our own reading
   const word = isHandoff ? 'task handoff' : TIER_WORD[eff.tier];
   const stricter = eff.stricter && m.msgKind ? ` (labelled "${m.msgKind}" by the sender; Slopstream treats it as ${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word})` : '';
   const inHop = Number.isInteger(m.meta?.hop) ? m.meta.hop : 0;

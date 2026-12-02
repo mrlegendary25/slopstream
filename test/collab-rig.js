@@ -52,12 +52,12 @@ export async function makeRig({ port, tmpPrefix = 'ss-collab-', relayEnv = {}, e
   };
   const sessions = [];
   // deliver: what the "agent" receives. Returns the session plus the items it was shown.
-  const session = (who, { folder, gateObj, shownVia = 'shown', env = {} } = {}) => {
+  const session = (who, { folder, gateObj, gateMode = 'off', shownVia = 'shown', env = {} } = {}) => {
     const chat = who === 'ann' ? 'chatA' : 'chatB';
     const cwd = folder || path.join(TMP, `proj-${who}`);
     fs.mkdirSync(cwd, { recursive: true });
     const items = [];
-    const s = createSession({ home: home[who], cfg: cfg[who], chat, agentId: 'generic', gateMode: 'off', cwd, env: { ...process.env, ...(gateObj ? { SLOPSTREAM_GATE_CMD: gateObj.cmd } : {}), ...env }, deliver: async (i) => { items.push(i); return shownVia; } });
+    const s = createSession({ home: home[who], cfg: cfg[who], chat, agentId: 'generic', gateMode, cwd, env: { ...process.env, ...(gateObj ? { SLOPSTREAM_GATE_CMD: gateObj.cmd } : {}), ...env }, deliver: async (i) => { items.push(i); return shownVia; } });
     s.items = items; s.cwd = cwd; s.chatName = chat;
     sessions.push(s);
     return s;
