@@ -2,6 +2,11 @@
 
 All notable changes to Slopstream are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- The nightly vendor checks kept going red although no vendor had broken anything: GitHub could not find a macOS arm64 runner and cancelled those legs before they started ("The job was not acquired by Runner of type hosted even after multiple attempts"), in 6 of the last 10 runs. A new workflow, `vendors-retry.yml`, re-runs just those legs (at most twice), and the report now lists a leg with no result as "not run (no runner)" instead of leaving it out, never files an issue for it, and doesn't post "passing again" until every leg has run.
+
 ## [0.9.0] - 2026-12-02
 
 Working together: files, threads, patches, handoffs and shared documents, with every step that matters still decided by the people. Protocol 6, so the relay needs updating too.

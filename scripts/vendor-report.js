@@ -5,8 +5,11 @@
 //   - a check failed                                       -> open (or comment on) one issue labelled `vendor-break`
 //   - the install step itself failed (installFailed)       -> the same, but labelled `vendor-ci` and titled "could not install": that is our CI, not the vendor
 //   - everything passes and an issue is open             -> comment "passing again on <version>"
-// Environment: GH (the gh command, default "gh"), GITHUB_STEP_SUMMARY (a file to append the table to), GITHUB_RUN_URL (linked from issues).
-// Exit 1 if any agent is failing, so the workflow run shows red; 0 otherwise.
+//   - a leg the workflow started but that left no result -> listed as "not run (no runner)", with no issue and no "passing again"
+//     (GitHub sometimes can't find a macOS runner and cancels the job before it starts; vendors-retry.yml re-runs those legs)
+// Environment: GH (the gh command, default "gh"), GITHUB_STEP_SUMMARY (a file to append the table to), GITHUB_RUN_URL (linked from issues),
+//   VENDOR_AGENTS and VENDOR_OS (comma lists, e.g. "claude,codex" and "ubuntu,macos": the legs every agent is expected to have; optional).
+// Exit 1 if any agent is failing, so the workflow run shows red; 0 otherwise. A leg that did not run is not a failure here.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -22,14 +25,26 @@ const results = find(dir).map((f) => { try { const r = JSON.parse(fs.readFileSyn
 const gh = (...args) => { const r = spawnSync(GH, args, { encoding: 'utf8' }); return { ok: r.status === 0, out: r.stdout || '', err: r.stderr || '' }; };
 const byAgent = new Map(); for (const r of results) byAgent.set(r.id, [...(byAgent.get(r.id) || []), r]);
 
+// ---- legs that were expected but left no result (the job never got a runner) ----
+const csv = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+const expectedOs = csv(process.env.VENDOR_OS);
+const notRun = new Map(); // agent id -> [os, ...]
+for (const id of new Set([...csv(process.env.VENDOR_AGENTS), ...byAgent.keys()])) {
+  const have = new Set((byAgent.get(id) || []).map((r) => r.os));
+  const missing = expectedOs.filter((o) => !have.has(o));
+  if (missing.length) notRun.set(id, missing);
+}
+
 // ---- the summary table ----
 const rows = [['Agent', 'Latest version', 'Slopstream tested with', 'Result']];
-for (const [, rs] of byAgent) {
-  const r0 = rs[0];
-  const where = rs.map((r) => `${r.os || '?'}: ${r.ok ? 'pass' : 'FAIL'}`).join(', ');
-  rows.push([r0.name, [...new Set(rs.map((r) => r.version).filter(Boolean))].join(', ') || 'not installed', r0.testedVersion || 'not tested yet', where]);
+for (const id of new Set([...byAgent.keys(), ...notRun.keys()])) {
+  const rs = byAgent.get(id) || [];
+  const r0 = rs[0] || { name: id };
+  const where = [...rs.map((r) => `${r.os || '?'}: ${r.ok ? 'pass' : 'FAIL'}`), ...(notRun.get(id) || []).map((o) => `${o}: not run (no runner)`)].join(', ');
+  rows.push([r0.name, rs.length ? [...new Set(rs.map((r) => r.version).filter(Boolean))].join(', ') || 'not installed' : 'not checked', r0.testedVersion || (rs.length ? 'not tested yet' : '?'), where]);
 }
-const md = `## Vendor checks\n\n${rows.map((r, i) => `| ${r.join(' | ')} |${i === 0 ? '\n|' + r.map(() => '---').join('|') + '|' : ''}`).join('\n')}\n`;
+const note = notRun.size ? '\n"Not run (no runner)": GitHub cancelled the job before it started, usually for lack of a macOS runner. That is not a vendor break; the "Vendor checks retry" workflow re-runs those legs.\n' : '';
+const md = `## Vendor checks\n\n${rows.map((r, i) => `| ${r.join(' | ')} |${i === 0 ? '\n|' + r.map(() => '---').join('|') + '|' : ''}`).join('\n')}\n${note}`;
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md); else console.log(md);
 
 // ---- issues ----
@@ -59,7 +74,7 @@ for (const [id, rs] of byAgent) {
     const body = `${intro}\n\n${lines.join('\n')}${runUrl}\n\n<!-- vendor-check:${id} sig:${sig} -->`;
     if (!mine) gh('issue', 'create', '--title', kind.title(name, versions), '--label', kind.label, '--body', body);
     else if (!lastComment(mine.number).some((t) => t.includes(`sig:${sig}`))) gh('issue', 'comment', String(mine.number), '--body', body);
-  } else {
+  } else if (!notRun.has(id)) { // only "passing again" when every expected leg actually ran
     for (const issue of anyOpen) if (!lastComment(issue.number).at(-1)?.includes('<!-- vendor-passing -->')) gh('issue', 'comment', String(issue.number), '--body', `Passing again on ${versions}.${runUrl}\n\n<!-- vendor-passing -->`);
   }
 }
