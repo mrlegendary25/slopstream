@@ -526,10 +526,14 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
 }
 
 {
-  const wf = fs.readFileSync(new URL('../.github/workflows/vendors.yml', import.meta.url), 'utf8').split('\n');
+  const wf = fs.readFileSync(new URL('../.github/workflows/vendors.yml', import.meta.url), 'utf8').split(/\r?\n/); // CRLF on a Windows checkout
   const idx = (re) => wf.findIndex((l) => re.test(l));
   const pathStep = idx(/Put the vendors' install folders on PATH/), installStep = idx(/- name: Install \$\{\{ matrix\.agent \}\}/);
   check('vendors.yml puts install folders on PATH before installing', pathStep > 0 && installStep > pathStep, `${pathStep} ${installStep}`);
+  // the report lists a leg with no result as "not run", so the legs it expects must be exactly the `check` matrix
+  const list = (re) => (wf.map((l) => re.exec(l)).find(Boolean)?.[1] || '').split(',').map((s) => s.trim().replace(/-latest$/, '')).filter(Boolean).sort().join(',');
+  const matrixAgents = list(/^\s+agent: \[(.*)\]/), matrixOs = list(/^\s+os: \[(.*)\]/);
+  check('vendors.yml: the report expects exactly the agents and systems of the check matrix', matrixAgents && matrixAgents === list(/VENDOR_AGENTS: (.*)$/) && matrixOs === list(/VENDOR_OS: (.*)$/), `${matrixAgents} / ${matrixOs}`);
 }
 
 {

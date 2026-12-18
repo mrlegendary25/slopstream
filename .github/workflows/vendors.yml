@@ -3,6 +3,8 @@ name: Vendor checks
 # Every night: install each agent's LATEST release, ask its own CLI whether it still accepts what `slopstream init` writes, and open an issue when something breaks.
 # It spends no money (decision G9): no model is called and no API key or secret is used. Anything that calls a model is the opt-in agent-smoke workflow.
 # The jobs that run a vendor's installer have read-only permissions; only the final report job may write issues.
+# GitHub sometimes can't find a macOS runner and cancels a leg before it starts ("not acquired by Runner"). That turns the run red
+# without any vendor having broken; vendors-retry.yml re-runs just those legs (up to twice), and the report lists them as "not run".
 on:
   schedule:
     - cron: '17 3 * * *'   # every night, on Linux and macOS
@@ -131,4 +133,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # the legs of the `check` matrix above (keep in sync): a leg with no result never got a runner and is listed as "not run"
+          VENDOR_AGENTS: claude,codex,opencode,cursor,antigravity
+          VENDOR_OS: ubuntu,macos
         run: node scripts/vendor-report.js results

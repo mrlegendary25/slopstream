@@ -65,7 +65,7 @@ const ghBin = fake('gh', `const fs=require('fs'),a=process.argv.slice(2);fs.appe
 if(a[0]==='issue'&&a[1]==='list')console.log(fs.existsSync(${JSON.stringify(ghState)})?fs.readFileSync(${JSON.stringify(ghState)},'utf8'):'[]');
 else if(a[0]==='issue'&&a[1]==='view')console.log(fs.existsSync(${JSON.stringify(ghComments)})?fs.readFileSync(${JSON.stringify(ghComments)},'utf8'):'{"body":"x","comments":[]}');`);
 const results = path.join(TMP, 'results'); const put = (n, o) => { fs.mkdirSync(path.join(results, n), { recursive: true }); fs.writeFileSync(path.join(results, n, 'result.json'), JSON.stringify(o)); };
-const rep = () => { fs.rmSync(ghLog, { force: true }); const x = spawnSync('node', [path.join(ROOT, 'scripts/vendor-report.js'), results], { env: { ...process.env, GH: ghBin, GITHUB_STEP_SUMMARY: path.join(TMP, 'summary.md') }, encoding: 'utf8' }); const calls = fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []; return { code: x.status, calls, raw: x.stdout + x.stderr }; };
+const rep = (env = {}) => { fs.rmSync(ghLog, { force: true }); const x = spawnSync('node', [path.join(ROOT, 'scripts/vendor-report.js'), results], { env: { ...process.env, GH: ghBin, GITHUB_STEP_SUMMARY: path.join(TMP, 'summary.md'), ...env }, encoding: 'utf8' }); const calls = fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []; return { code: x.status, calls, raw: x.stdout + x.stderr }; };
 const res = (ok, version = '1.0.0') => ({ id: 'opencode', name: 'OpenCode', version, testedVersion: '2.4.3', ok, skipped: false, checks: [{ name: 'config parses', ok, detail: ok ? 'fine' : 'cannot parse' }] });
 
 put('vendor-opencode-ubuntu-latest', res(false, '2.9.0'));
@@ -106,6 +106,21 @@ x = rep();
 check('a real failure is still vendor-break even when other results exist', x.calls.some((c) => c[1] === 'create' && c.includes('vendor-break')), JSON.stringify(x.calls));
 r = run('codex', { SLOPSTREAM_CODEX_BIN: path.join(TMP, 'no-such-codex'), INSTALL_OUTCOME: 'failure' });
 check('a check run after a failed install marks its result installFailed', r.j?.installFailed === true, r.raw);
+
+// ---- a leg that never got a runner (GitHub cancels it before any step, so it uploads no result) ----
+fs.rmSync(results, { recursive: true, force: true }); fs.rmSync(ghComments, { force: true }); fs.rmSync(path.join(TMP, 'summary.md'), { force: true });
+fs.writeFileSync(ghState, JSON.stringify([{ number: 11, title: 'Vendor check failing: OpenCode 2.9.0' }]));
+put('vendor-opencode-ubuntu-latest', res(true, '2.9.3'));
+const expect = { VENDOR_AGENTS: 'opencode,cursor', VENDOR_OS: 'ubuntu,macos' };
+x = rep(expect);
+const summary = fs.readFileSync(path.join(TMP, 'summary.md'), 'utf8');
+check('a missing leg is listed as not run, next to the legs that did run', /OpenCode \| 2\.9\.3 \| 2\.4\.3 \| ubuntu: pass, macos: not run \(no runner\)/.test(summary), summary);
+check('an agent with no result at all is listed as not checked', /cursor \| not checked \| \? \| ubuntu: not run \(no runner\), macos: not run \(no runner\)/.test(summary), summary);
+check('a leg that did not run is not a failure and opens no issue', x.code === 0 && !x.calls.some((c) => c[0] === 'issue' && c[1] === 'create'), JSON.stringify(x.calls));
+check('and does not say "passing again" when only some legs ran', !x.calls.some((c) => c[1] === 'comment'), JSON.stringify(x.calls));
+put('vendor-opencode-macos-latest', res(true, '2.9.3'));
+x = rep({ ...expect, VENDOR_AGENTS: 'opencode' });
+check('once every leg ran and passed, "passing again" is posted', x.code === 0 && x.calls.some((c) => c[1] === 'comment' && c[2] === '11'), JSON.stringify(x.calls));
 
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
