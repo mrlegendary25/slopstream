@@ -526,7 +526,7 @@ check('VERSION is read from package.json', VERSION === JSON.parse(fs.readFileSyn
 }
 
 {
-  const wf = fs.readFileSync(new URL('../.github/workflows/vendors.yml', import.meta.url), 'utf8').split('\n');
+  const wf = fs.readFileSync(new URL('../.github/workflows/vendors.yml', import.meta.url), 'utf8').split(/\r?\n/); // CRLF on a Windows checkout
   const idx = (re) => wf.findIndex((l) => re.test(l));
   const pathStep = idx(/Put the vendors' install folders on PATH/), installStep = idx(/- name: Install \$\{\{ matrix\.agent \}\}/);
   check('vendors.yml puts install folders on PATH before installing', pathStep > 0 && installStep > pathStep, `${pathStep} ${installStep}`);
