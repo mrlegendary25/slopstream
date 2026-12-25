@@ -20,8 +20,8 @@
   "author": "mrlegendary25",
   "license": "Apache-2.0",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "ws": "8.23.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "ws": "8.23.4",
     "zod": "4.6.7"
   },
   "type": "module",
